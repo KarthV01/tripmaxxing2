@@ -1,77 +1,51 @@
 import { useEffect, useRef, useState } from "react";
-import { configureGoogleMaps, drawTripMap, locatePlaces } from "../googleMaps";
+import { circleMarker, latLngBounds, map, tileLayer } from "leaflet";
+import "leaflet/dist/leaflet.css";
+import { locatePlace } from "../api/map";
 
-const API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY?.trim() ?? "";
-
-type Props = {
-  places: string[];
-};
-
-export default function TripMap({ places }: Props) {
-  const containerRef = useRef<HTMLDivElement>(null);
-  const placesKey = places.join("\u0000");
-  const [status, setStatus] = useState<string | null>(API_KEY ? "Loading the map…" : null);
+export default function TripMap({ places }: { places: string[] }) {
+  const container = useRef<HTMLDivElement>(null);
+  const [status, setStatus] = useState("");
+  const placesKey = JSON.stringify(places);
 
   useEffect(() => {
-    const container = containerRef.current;
-    if (!API_KEY || !container) return;
+    if (!container.current) return;
+    const tripMap = map(container.current, { scrollWheelZoom: false }).setView([20, 0], 2);
+    tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19,
+      attribution: '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+    }).addTo(tripMap);
     let active = true;
-    configureGoogleMaps(API_KEY);
-    window.gm_authFailure = () => {
-      if (active) {
-        setStatus(
-          "Google rejected this Maps key. Enable Maps JavaScript API and Geocoding API, turn on billing, and allow http://localhost:5173/* as a website referrer.",
-        );
-      }
-    };
-    setStatus("Loading the map…");
-
-    locatePlaces(placesKey.split("\u0000"))
-      .then(async (result) => {
-        if (!active) return;
-        if (result.found.length === 0) {
-          container.replaceChildren();
-          setStatus(`Couldn't find ${result.missing.join(", ")} on Google Maps.`);
-          return;
+    setStatus("Locating trip stops…");
+    const labels = [...new Set(JSON.parse(placesKey) as string[])];
+    void Promise.all(labels.map(async (label) => ({ label, point: await locatePlace(label) }))).then((results) => {
+      if (!active) return;
+      const bounds = latLngBounds([]);
+      const missing: string[] = [];
+      for (const { label, point } of results) {
+        if (!point) {
+          missing.push(label);
+          continue;
         }
-        await drawTripMap(container, result.found);
-        if (!active) return;
-        setStatus(result.missing.length > 0 ? `Couldn't find ${result.missing.join(", ")}.` : null);
-      })
-      .catch((error: unknown) => {
-        if (active) setStatus(mapError(error));
-      });
-
+        const popup = document.createElement("span");
+        popup.textContent = label;
+        circleMarker(point, { radius: 8, fillOpacity: 0.9 }).addTo(tripMap).bindPopup(popup);
+        bounds.extend(point);
+      }
+      if (bounds.isValid()) tripMap.fitBounds(bounds, { padding: [32, 32], maxZoom: 12 });
+      setStatus(missing.length ? `Map locations unavailable for ${missing.join(", ")}.` : "");
+    });
     return () => {
       active = false;
-      delete window.gm_authFailure;
+      tripMap.remove();
     };
   }, [placesKey]);
-
-  if (!API_KEY) {
-    return (
-      <section className="trip-map">
-        <h2>Map</h2>
-        <p className="note">
-          The itinerary map needs its own Google Maps key. The sign-in client ID cannot load maps. Create an API
-          key, enable Maps JavaScript API and Geocoding API, allow http://localhost:5173/* as a referrer, then set
-          VITE_GOOGLE_MAPS_API_KEY in the project .env and restart the dev server.
-        </p>
-      </section>
-    );
-  }
 
   return (
     <section className="trip-map">
       <h2>Map</h2>
-      <div ref={containerRef} className="trip-map-canvas" role="region" aria-label="Trip map" />
-      {status ? <p className="note">{status}</p> : null}
+      <div ref={container} className="trip-map-canvas" role="region" aria-label="Trip map" />
+      {status && <p className="note" role="status">{status}</p>}
     </section>
   );
-}
-
-function mapError(error: unknown) {
-  const detail = error instanceof Error ? error.message : typeof error === "string" ? error : "";
-  if (!detail) return "Google Maps could not look up this trip.";
-  return detail;
 }
