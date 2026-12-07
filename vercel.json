@@ -3,7 +3,13 @@
   "services": {
     "frontend": {
       "root": "frontend",
-      "framework": "vite"
+      "framework": "vite",
+      "rewrites": [
+        {
+          "source": "/:page(plan|preferences|itinerary|account|group)/:id?",
+          "destination": "/index.html"
+        }
+      ]
     },
     "backend": {
       "root": "backend",
@@ -16,13 +22,6 @@
       "source": "/api/(.*)",
       "destination": {
         "service": "backend"
-      }
-    },
-    {
-      "source": "/:page(plan|preferences|itinerary|account|group)/:id?",
-      "destination": {
-        "service": "frontend",
-        "path": "/index.html"
       }
     },
     {
