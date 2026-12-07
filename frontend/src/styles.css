@@ -1,7 +1,16 @@
+@import url('https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&family=Instrument+Serif:ital@0;1&display=swap');
+
 :root {
-  color: #1c1915;
-  background: #f4f1ea;
-  font-family: "Segoe UI", "Avenir Next", sans-serif;
+  --ink: #242921;
+  --muted: #535b4f;
+  --paper: #faf8f1;
+  --line: #dddcd0;
+  --green: #294b38;
+  --wash: #edf1e7;
+  --display: "Instrument Serif", Georgia, serif;
+  color: var(--ink);
+  background: var(--paper);
+  font-family: "DM Sans", system-ui, sans-serif;
   line-height: 1.5;
 }
 
@@ -26,14 +35,17 @@ a {
   align-items: center;
   justify-content: space-between;
   gap: 1rem;
-  padding: 1rem 1.5rem;
-  border-bottom: 1px solid #e4ddd2;
-  background: #fbf9f5;
+  padding: 1rem max(1rem, calc((100% - 1200px) / 2));
+  border-bottom: 1px solid var(--line);
+  background: var(--paper);
 }
 
 .brand {
-  font-weight: 700;
-  letter-spacing: -0.02em;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  font: 2rem/1 var(--display);
+  white-space: nowrap;
   text-decoration: none;
 }
 
@@ -46,12 +58,15 @@ a {
 
 .nav a {
   text-decoration: none;
-  color: #6b645c;
+  color: var(--muted);
+  padding: 0.45rem 0.7rem;
+  border-radius: 999px;
 }
 
+.nav a:hover,
 .nav a.active {
-  color: #0f6e6b;
-  font-weight: 650;
+  color: var(--green);
+  background: var(--wash);
 }
 
 .nav-signin {
@@ -79,22 +94,21 @@ a {
 
 .panel {
   background: #fff;
-  border: 1px solid #e4ddd2;
-  border-radius: 16px;
-  padding: 1.5rem;
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  padding: clamp(1.25rem, 4vw, 3rem);
 }
 
 .hero h1,
 .panel h1 {
   margin: 0.25rem 0 0.75rem;
-  font-size: clamp(2rem, 4vw, 3rem);
-  letter-spacing: -0.04em;
-  line-height: 1.05;
+  font: 400 clamp(3rem, 7vw, 5.25rem)/0.98 var(--display);
+  overflow-wrap: anywhere;
 }
 
 .eyebrow {
   margin: 0;
-  color: #0f6e6b;
+  color: var(--green);
   font-size: 0.8rem;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -115,7 +129,7 @@ a {
   padding: 0.7rem 1rem;
   border: 0;
   border-radius: 999px;
-  background: #0f6e6b;
+  background: var(--green);
   color: #fff;
   text-decoration: none;
   font: inherit;
@@ -124,8 +138,8 @@ a {
 }
 
 .button.secondary {
-  background: #efeae2;
-  color: #1c1915;
+  background: var(--wash);
+  color: var(--green);
 }
 
 .button:disabled,

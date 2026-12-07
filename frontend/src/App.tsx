@@ -28,15 +28,16 @@ export default function App() {
     <div className="app">
       <header className="topbar">
         <NavLink to="/" className="brand">
+          <span className="brand-mark" aria-hidden="true">✦</span>
           TripMaxxing
         </NavLink>
-        <nav className="nav">
+        <nav className="nav" aria-label="Main navigation">
           <NavLink to="/plan">Plan</NavLink>
           <NavLink to="/preferences">Preferences</NavLink>
           <NavLink to="/itinerary">Itinerary</NavLink>
           <NavLink to="/group">Group</NavLink>
-          <Account />
         </nav>
+        <div className="topbar-account"><Account /></div>
       </header>
       <main className="main">
         <Routes>
