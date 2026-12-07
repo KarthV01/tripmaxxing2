@@ -1,4 +1,6 @@
 import { PLACES, type CatalogPlace } from "../data/places";
+import { rankTripOptions } from "../decisionEngine";
+import { DIETARY } from "../types";
 import type {
   Activity,
   ActivityKind,
@@ -60,11 +62,15 @@ function buildItinerary(request: TripRequest): Itinerary {
     return swap ? [swap] : [];
   });
 
-  const extras = rank(request, available(request, used))
+  const extras = rank(request, available(request, used), purse.remaining)
     .slice(0, 2)
     .map((place) => toExtra(place, request.destination));
 
   const warnings: string[] = [];
+  const daysWithoutLunch = days.filter((day) => !day.activities.some((activity) => activity.kind === "lunch"));
+  if (daysWithoutLunch.length) {
+    warnings.push(`No matching lunch was scheduled for ${daysWithoutLunch.map((day) => day.date).join(", ")} within the trip budget.`);
+  }
   if (truncated) warnings.push("This sample plan covers the first 5 days.");
   const unscheduledStops = request.stops.slice(dates.length);
   if (unscheduledStops.length > 0) {
@@ -158,20 +164,13 @@ function pickPlace(
 ): CatalogPlace | null {
   const pool = available(request, used).filter((place) => place.kind === kind);
   if (pool.length === 0) return null;
-  const ranked = rank(request, pool);
   const reserve = kind === "activity" ? mealReserve(request, used, hasMeal) : 0;
-  const affordable = ranked.filter((place) => place.priceUsd <= remainingBudget - reserve);
-  if (affordable.length > 0) return affordable[0];
-  const meal = kind === "lunch" || kind === "dinner";
-  if (meal && !hasMeal) {
-    return [...ranked].sort((a, b) => a.priceUsd - b.priceUsd || a.id.localeCompare(b.id))[0];
-  }
-  return ranked.find((place) => place.priceUsd === 0) ?? null;
+  return rank(request, pool, Math.max(0, remainingBudget - reserve))[0] ?? null;
 }
 
 function mealReserve(request: TripRequest, used: Set<string>, hasMeal: boolean) {
   if (hasMeal) return 0;
-  const meals = available(request, used).filter((place) => place.kind === "lunch" || place.kind === "dinner");
+  const meals = available(request, used).filter((place) => place.kind === "lunch");
   if (meals.length === 0) return 0;
   return Math.min(...meals.map((place) => place.priceUsd));
 }
@@ -217,20 +216,25 @@ function available(request: TripRequest, used: Set<string>) {
   );
 }
 
-function rank(request: TripRequest, places: CatalogPlace[]) {
-  return [...places].sort((a, b) => score(request, b) - score(request, a) || a.priceUsd - b.priceUsd || a.id.localeCompare(b.id));
-}
-
-function score(request: TripRequest, place: CatalogPlace) {
-  let value = place.rating;
-  if (place.interests.some((interest) => request.interests.includes(interest))) value += 3;
-  if (place.setting === request.preferences.setting) value += 2;
-  if (place.crowd === request.preferences.crowd) value += 2;
-  if (place.foodStyle && place.foodStyle === request.preferences.food) value += 2;
-  if (request.preferences.pace === "packed" && place.durationMin <= 70) value += 1;
-  if (request.preferences.pace === "relaxed" && place.durationMin >= 80) value += 1;
-  value -= place.priceUsd / 40;
-  return value;
+function rank(request: TripRequest, places: CatalogPlace[], maxCostUsd: number) {
+  const context = {
+    ...request.preferences,
+    foodStyle: request.preferences.food,
+    interests: request.interests,
+    dietary: request.dietary,
+    maxCostUsd,
+  };
+  const options = places.map((place) => ({
+    ...place,
+    name: place.title,
+    dietary: DIETARY.filter((need) => !place.blockedBy.includes(need)),
+  }));
+  return [
+    ...rankTripOptions("activity", options.filter((place) => place.kind === "activity"), context),
+    ...rankTripOptions("food", options.filter((place) => place.kind !== "activity"), context),
+  ]
+    .sort((a, b) => b.score - a.score || a.option.priceUsd - b.option.priceUsd || a.option.id.localeCompare(b.option.id))
+    .map(({ option }) => option);
 }
 
 function travelMinutes(from: ActivityKind, to: ActivityKind) {
