@@ -1,4 +1,4 @@
-"""SQLite storage for group trip profiles.
+"""Postgres storage for deployed trips and SQLite storage for local development.
 
 The database file lives at backend/data/tripmaxxing.db and is meant for local
 development. Set TRIPMAXXING_DB to point tests or another checkout elsewhere.
@@ -32,6 +32,9 @@ from datetime import datetime, timezone
 from pathlib import Path
 from uuid import uuid4
 
+import psycopg
+from psycopg.rows import dict_row
+
 ROOT = Path(__file__).resolve().parent
 DEFAULT_DB = ROOT / "data" / "tripmaxxing.db"
 UUID_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
@@ -41,7 +44,8 @@ CREATE TABLE IF NOT EXISTS groups (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL,
     created_at TEXT NOT NULL,
-    updated_at TEXT NOT NULL
+    updated_at TEXT NOT NULL,
+    owner TEXT
 );
 
 CREATE TABLE IF NOT EXISTS profiles (
@@ -73,10 +77,11 @@ CREATE TABLE IF NOT EXISTS profiles (
 CREATE INDEX IF NOT EXISTS profiles_group_id ON profiles(group_id);
 CREATE TABLE IF NOT EXISTS accounts (
     id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
-    salt BLOB NOT NULL, password_hash BLOB NOT NULL
+    salt BYTEA NOT NULL, password_hash BYTEA NOT NULL
 );
 CREATE TABLE IF NOT EXISTS trips (
     owner TEXT NOT NULL, id TEXT NOT NULL, payload TEXT NOT NULL,
+    updated_at TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (owner, id)
 );
 CREATE TABLE IF NOT EXISTS preferences (
@@ -90,7 +95,7 @@ def db_path() -> Path:
 
 
 @contextmanager
-def connect() -> Iterator[sqlite3.Connection]:
+def sqlite_connection() -> Iterator[sqlite3.Connection]:
     path = db_path()
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path)
@@ -106,12 +111,65 @@ def connect() -> Iterator[sqlite3.Connection]:
         conn.close()
 
 
+class Database:
+    def __init__(self, connection: sqlite3.Connection | psycopg.Connection):
+        self.connection = connection
+
+    def execute(self, query: str, params=()):
+        if isinstance(self.connection, psycopg.Connection):
+            return self.connection.execute(query.replace("?", "%s"), params or None)
+        return self.connection.execute(query, params)
+
+    def lock_group_writes(self) -> None:
+        if isinstance(self.connection, psycopg.Connection):
+            self.execute("LOCK TABLE groups IN SHARE ROW EXCLUSIVE MODE")
+        else:
+            self.execute("BEGIN IMMEDIATE")
+
+
+@contextmanager
+def connect() -> Iterator[Database]:
+    database_url = os.getenv("DATABASE_URL")
+    if database_url:
+        transport = {"sslmode": "require"} if os.getenv("VERCEL") == "1" else {}
+        with psycopg.connect(
+            database_url, row_factory=dict_row, prepare_threshold=None,
+            connect_timeout=5, **transport,
+        ) as conn:
+            conn.execute("SET LOCAL search_path TO tripmaxxing")
+            yield Database(conn)
+        return
+    if os.getenv("VERCEL") == "1":
+        raise RuntimeError("DATABASE_URL must be configured for the Vercel deployment.")
+    with sqlite_connection() as conn:
+        yield Database(conn)
+
+
 def init_db() -> None:
-    with connect() as conn:
+    if os.getenv("DATABASE_URL") or os.getenv("VERCEL") == "1":
+        with connect() as conn:
+            conn.execute("SELECT pg_advisory_xact_lock(45719625)")
+            conn.execute("CREATE SCHEMA IF NOT EXISTS tripmaxxing")
+            for statement in SCHEMA.split(";"):
+                if statement.strip():
+                    conn.execute(statement)
+            create_indexes(conn)
+        return
+
+    with sqlite_connection() as conn:
         conn.executescript(SCHEMA)
         conn.execute("BEGIN IMMEDIATE")
         if "owner" not in {column["name"] for column in conn.execute("PRAGMA table_info(groups)")}:
             conn.execute("ALTER TABLE groups ADD COLUMN owner TEXT")
+        if "updated_at" not in {column["name"] for column in conn.execute("PRAGMA table_info(trips)")}:
+            conn.execute("ALTER TABLE trips ADD COLUMN updated_at TEXT NOT NULL DEFAULT ''")
+            conn.execute("UPDATE trips SET updated_at = printf('%020d', rowid)")
+        create_indexes(Database(conn))
+
+
+def create_indexes(conn: Database) -> None:
+    conn.execute("CREATE INDEX IF NOT EXISTS groups_owner ON groups(owner)")
+    conn.execute("CREATE INDEX IF NOT EXISTS trips_owner_updated ON trips(owner, updated_at DESC)")
 
 
 def _now() -> str:
@@ -127,7 +185,7 @@ def _member_id(requested: str | None, taken: set[str]) -> str:
     return new_id
 
 
-def _insert_members(conn: sqlite3.Connection, group_id: str, members: list[dict], taken: set[str], offset: int = 0) -> None:
+def _insert_members(conn: Database, group_id: str, members: list[dict], taken: set[str], offset: int = 0) -> None:
     for position, member in enumerate(members, start=offset):
         conn.execute(
             """
@@ -166,7 +224,7 @@ def _insert_members(conn: sqlite3.Connection, group_id: str, members: list[dict]
         )
 
 
-def _profile(row: sqlite3.Row) -> dict:
+def _profile(row: sqlite3.Row | dict) -> dict:
     return {
         "id": row["id"],
         "name": row["name"],
@@ -192,7 +250,7 @@ def _profile(row: sqlite3.Row) -> dict:
     }
 
 
-def _assemble(conn: sqlite3.Connection, group: sqlite3.Row) -> dict:
+def _assemble(conn: Database, group: sqlite3.Row | dict) -> dict:
     rows = conn.execute(
         "SELECT * FROM profiles WHERE group_id = ? ORDER BY position, name",
         (group["id"],),
@@ -229,7 +287,7 @@ def get_group(group_id: str, owner: str) -> dict | None:
         return _assemble(conn, group)
 
 
-def _taken_ids(conn: sqlite3.Connection, group_id: str | None) -> set[str]:
+def _taken_ids(conn: Database, group_id: str | None) -> set[str]:
     if group_id is None:
         rows = conn.execute("SELECT id FROM profiles").fetchall()
     else:
@@ -241,7 +299,7 @@ def create_group(payload: dict, owner: str) -> dict:
     group_id = str(uuid4())
     now = _now()
     with connect() as conn:
-        conn.execute("BEGIN IMMEDIATE")
+        conn.lock_group_writes()
         taken = _taken_ids(conn, None)
         conn.execute(
             "INSERT INTO groups (id, name, created_at, updated_at, owner) VALUES (?, ?, ?, ?, ?)",
@@ -257,7 +315,7 @@ def create_group(payload: dict, owner: str) -> dict:
 def update_group(group_id: str, payload: dict, owner: str) -> dict | None:
     now = _now()
     with connect() as conn:
-        conn.execute("BEGIN IMMEDIATE")
+        conn.lock_group_writes()
         existing = conn.execute("SELECT id FROM groups WHERE id = ? AND owner = ?", (group_id, owner)).fetchone()
         if existing is None:
             return None
@@ -279,7 +337,7 @@ def delete_group(group_id: str, owner: str) -> bool:
 
 def append_member(group_id: str, owner: str, member: dict, normalize) -> dict | None:
     with connect() as conn:
-        conn.execute("BEGIN IMMEDIATE")
+        conn.lock_group_writes()
         row = conn.execute("SELECT * FROM groups WHERE id = ? AND owner = ?", (group_id, owner)).fetchone()
         if row is None:
             return None

@@ -13,7 +13,11 @@ from main import app
 class TravelApiTests(unittest.TestCase):
     def setUp(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())
-        self.enterContext(patch.dict(os.environ, {"TRIPMAXXING_DB": str(Path(directory) / "travel.db")}))
+        self.enterContext(patch.dict(os.environ, {
+            "TRIPMAXXING_DB": str(Path(directory) / "travel.db"),
+            "DATABASE_URL": os.getenv("TRIPMAXXING_TEST_DATABASE_URL", ""),
+            "VERCEL": "",
+        }))
         self.client = self.enterContext(TestClient(app))
 
     def test_guest_trip_is_transferred_to_account_and_private(self):

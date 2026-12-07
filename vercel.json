@@ -19,6 +19,13 @@
       }
     },
     {
+      "source": "/:page(plan|preferences|itinerary|account|group)/:id?",
+      "destination": {
+        "service": "frontend",
+        "path": "/index.html"
+      }
+    },
+    {
       "source": "/(.*)",
       "destination": {
         "service": "frontend"

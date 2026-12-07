@@ -3,13 +3,14 @@ import hmac
 import json
 import os
 import sqlite3
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Annotated, Literal
 from uuid import uuid4
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Request, Response
+from psycopg.errors import UniqueViolation
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
 from db import connect
@@ -38,8 +39,18 @@ def set_user(request: Request, user: dict) -> dict:
     if guest := request.session.get("guest"):
         with connect() as conn:
             conn.execute("UPDATE groups SET owner = ? WHERE owner = ?", (user["sub"], guest))
-            conn.execute("UPDATE OR IGNORE trips SET owner = ? WHERE owner = ?", (user["sub"], guest))
-            conn.execute("UPDATE OR IGNORE preferences SET owner = ? WHERE owner = ?", (user["sub"], guest))
+            conn.execute(
+                """INSERT INTO trips (owner, id, payload, updated_at)
+                   SELECT ?, id, payload, updated_at FROM trips WHERE owner = ?
+                   ON CONFLICT (owner, id) DO NOTHING""",
+                (user["sub"], guest),
+            )
+            conn.execute(
+                """INSERT INTO preferences (owner, payload)
+                   SELECT ?, payload FROM preferences WHERE owner = ?
+                   ON CONFLICT (owner) DO NOTHING""",
+                (user["sub"], guest),
+            )
             conn.execute("DELETE FROM trips WHERE owner = ?", (guest,))
             conn.execute("DELETE FROM preferences WHERE owner = ?", (guest,))
     request.session.clear()
@@ -73,7 +84,7 @@ def register(body: Registration, request: Request):
     try:
         with connect() as conn:
             conn.execute("INSERT INTO accounts VALUES (?, ?, ?, ?, ?)", (account_id, email, body.name, salt, digest))
-    except sqlite3.IntegrityError as exc:
+    except (sqlite3.IntegrityError, UniqueViolation) as exc:
         raise HTTPException(409, "An account already uses that email.") from exc
     return set_user(request, account_user(account_id, email, body.name))
 
@@ -196,7 +207,11 @@ def generate_trip(body: GenerateTrip):
 @router.put("/preferences")
 def save_preferences(body: Preferences, request: Request):
     with connect() as conn:
-        conn.execute("INSERT OR REPLACE INTO preferences VALUES (?, ?)", (owner(request), body.model_dump_json(exclude_none=True)))
+        conn.execute(
+            """INSERT INTO preferences (owner, payload) VALUES (?, ?)
+               ON CONFLICT (owner) DO UPDATE SET payload = excluded.payload""",
+            (owner(request), body.model_dump_json(exclude_none=True)),
+        )
     return body.model_dump(exclude_none=True)
 
 
@@ -210,14 +225,22 @@ def read_preferences(request: Request):
 @router.post("/trips", status_code=201)
 def save_trip(body: Itinerary, request: Request):
     with connect() as conn:
-        conn.execute("INSERT OR REPLACE INTO trips VALUES (?, ?, ?)", (owner(request), body.id, body.model_dump_json()))
+        conn.execute(
+            """INSERT INTO trips (owner, id, payload, updated_at) VALUES (?, ?, ?, ?)
+               ON CONFLICT (owner, id) DO UPDATE
+               SET payload = excluded.payload, updated_at = excluded.updated_at""",
+            (owner(request), body.id, body.model_dump_json(), datetime.now(timezone.utc).isoformat()),
+        )
     return body
 
 
 @router.get("/trips")
 def list_trips(request: Request):
     with connect() as conn:
-        rows = conn.execute("SELECT payload FROM trips WHERE owner = ? ORDER BY rowid DESC", (owner(request),)).fetchall()
+        rows = conn.execute(
+            "SELECT payload FROM trips WHERE owner = ? ORDER BY updated_at DESC, id",
+            (owner(request),),
+        ).fetchall()
     return [json.loads(row["payload"]) for row in rows]
 
 

@@ -3,3 +3,4 @@ uvicorn
 httpx
 python-dotenv
 itsdangerous
+psycopg[binary]==3.3.9

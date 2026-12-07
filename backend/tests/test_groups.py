@@ -3,6 +3,7 @@ import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 ROOT = Path(tempfile.mkdtemp(prefix="tripmaxxing-groups-"))
 os.environ["TRIPMAXXING_DB"] = str(ROOT / "tripmaxxing.db")
@@ -42,6 +43,7 @@ def member(name: str, **overrides) -> dict:
 
 class GroupApiTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch.dict(os.environ, {"DATABASE_URL": "", "VERCEL": ""}))
         with TestClient(app) as client:
             for group in client.get("/api/groups").json():
                 client.delete(f"/api/groups/{group['id']}")

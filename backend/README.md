@@ -16,14 +16,19 @@ value and keep it stable across restarts and workers. The fallback is a
 per-process secret for local testing. Set `FRONTEND_ORIGIN` to the HTTPS origin
 for deployed use.
 
-Accounts, saved trips, preferences, and group profiles use SQLite. The default
-database is `backend/data/tripmaxxing.db`. Set `TRIPMAXXING_DB` to a path on
-persistent storage when deploying. Guest data follows the session cookie and is
-transferred on sign-in. Existing unowned group rows remain in SQLite and require
-an operator to assign their `groups.owner` to the appropriate account subject.
+On Vercel, set `DATABASE_URL` to the Supabase transaction pooler URI and set a
+stable `SESSION_SECRET` in the backend environment. The backend initializes its
+tables in the `tripmaxxing` Postgres schema on startup. The connection role needs
+permission to create that schema on the first deployment. Keep the connection
+string server-side. After deploying, check that `/api/health` returns JSON and
+that `/group` loads directly.
+
+Local development without `DATABASE_URL` uses `backend/data/tripmaxxing.db`.
+Set `TRIPMAXXING_DB` to use a different local file. Switching to Postgres starts
+with an empty database. Existing SQLite records stay in the original file.
+Guest data follows the session cookie and transfers on sign-in.
 
 Destination suggestions and itinerary candidates come from the bundled sample
 catalogs. The planner accepts custom destinations. Driving route estimates use
 Google Routes and require the server-only `GOOGLE_ROUTES_API_KEY`. Google
-sign-in and Maps JavaScript rendering use the separate optional credentials
-listed in `.env.example`.
+sign-in uses the separate optional credentials listed in `.env.example`.
