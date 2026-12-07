@@ -1,4 +1,5 @@
-import { PLACES, type CatalogPlace } from "../data/places";
+import type { CatalogPlace } from "../data/places";
+import { send } from "./client";
 import { rankTripOptions } from "../decisionEngine";
 import { DIETARY } from "../types";
 import type {
@@ -14,9 +15,9 @@ import type {
 const DAY_LIMIT = 5;
 const DAY_START_MIN = 9 * 60 + 30;
 
-// Sample planner. Replace this body with POST /api/trips/plan later.
 export async function planTrip(request: TripRequest): Promise<Itinerary> {
-  return buildItinerary(request);
+  const { candidates } = await send<{ candidates: CatalogPlace[] }>("/trips/generate", "POST", request);
+  return buildItinerary(request, candidates);
 }
 
 export function applyCheaperSwap(itinerary: Itinerary, dayIndex: number): Itinerary {
@@ -48,21 +49,21 @@ export function applyCheaperSwap(itinerary: Itinerary, dayIndex: number): Itiner
   };
 }
 
-function buildItinerary(request: TripRequest): Itinerary {
+function buildItinerary(request: TripRequest, candidates: CatalogPlace[]): Itinerary {
   const { dates, truncated } = datesBetween(request.startDate, request.endDate);
   const used = new Set<string>();
   const purse = { remaining: request.budget };
   const days: DayPlan[] = dates.map((date, dayIndex) => {
-    const activities = scheduleDay(request, dayIndex, purse, used);
+    const activities = scheduleDay(request, candidates, dayIndex, purse, used);
     return { date, activities, dayCostUsd: sumPrices(activities) };
   });
 
   const swaps = days.flatMap((day, dayIndex) => {
-    const swap = findSwap(request, day.activities, dayIndex, used);
+    const swap = findSwap(request, candidates, day.activities, dayIndex, used);
     return swap ? [swap] : [];
   });
 
-  const extras = rank(request, available(request, used), purse.remaining)
+  const extras = rank(request, available(candidates, used), purse.remaining)
     .slice(0, 2)
     .map((place) => toExtra(place, request.destination));
 
@@ -91,12 +92,14 @@ function buildItinerary(request: TripRequest): Itinerary {
     extras,
     warnings,
     dataSource: "sample",
+    dietary: request.dietary,
     createdAt: new Date().toISOString(),
   };
 }
 
 function scheduleDay(
   request: TripRequest,
+  candidates: CatalogPlace[],
   dayIndex: number,
   purse: { remaining: number },
   used: Set<string>,
@@ -131,7 +134,7 @@ function scheduleDay(
     }
 
     const kind = slot as CatalogPlace["kind"];
-    const place = pickPlace(request, kind, purse.remaining, hasMeal, used);
+    const place = pickPlace(request, available(candidates, used), kind, purse.remaining, hasMeal);
     if (!place) return;
     used.add(place.id);
     purse.remaining -= place.priceUsd;
@@ -157,26 +160,27 @@ function scheduleDay(
 
 function pickPlace(
   request: TripRequest,
+  candidates: CatalogPlace[],
   kind: CatalogPlace["kind"],
   remainingBudget: number,
   hasMeal: boolean,
-  used: Set<string>,
 ): CatalogPlace | null {
-  const pool = available(request, used).filter((place) => place.kind === kind);
+  const pool = candidates.filter((place) => place.kind === kind);
   if (pool.length === 0) return null;
-  const reserve = kind === "activity" ? mealReserve(request, used, hasMeal) : 0;
+  const reserve = kind === "activity" ? mealReserve(candidates, hasMeal) : 0;
   return rank(request, pool, Math.max(0, remainingBudget - reserve))[0] ?? null;
 }
 
-function mealReserve(request: TripRequest, used: Set<string>, hasMeal: boolean) {
+function mealReserve(candidates: CatalogPlace[], hasMeal: boolean) {
   if (hasMeal) return 0;
-  const meals = available(request, used).filter((place) => place.kind === "lunch");
+  const meals = candidates.filter((place) => place.kind === "lunch");
   if (meals.length === 0) return 0;
   return Math.min(...meals.map((place) => place.priceUsd));
 }
 
 function findSwap(
   request: TripRequest,
+  candidates: CatalogPlace[],
   activities: Activity[],
   dayIndex: number,
   used: Set<string>,
@@ -186,7 +190,7 @@ function findSwap(
     .sort((a, b) => b.priceUsd - a.priceUsd)[0];
   if (!target || target.kind === "stop") return null;
 
-  const alternatives = available(request, used)
+  const alternatives = available(candidates, used)
     .filter((place) => place.kind === target.kind && place.priceUsd < target.priceUsd)
     .sort((a, b) => a.priceUsd - b.priceUsd || b.rating - a.rating);
   const replacement = alternatives[0];
@@ -210,10 +214,8 @@ function findSwap(
   };
 }
 
-function available(request: TripRequest, used: Set<string>) {
-  return PLACES.filter(
-    (place) => !used.has(place.id) && !place.blockedBy.some((need) => request.dietary.includes(need)),
-  );
+function available(candidates: CatalogPlace[], used: Set<string>) {
+  return candidates.filter((place) => !used.has(place.id));
 }
 
 function rank(request: TripRequest, places: CatalogPlace[], maxCostUsd: number) {

@@ -1,14 +1,45 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import { authErrorMessage } from "../auth";
 import { formatDate, formatMoney } from "../format";
-import { loadSaved, removeSaved, saveCurrent } from "../storage";
+import { deleteTrip, listTrips, saveTrip } from "../api/trips";
+import { loadSaved, removeSaved } from "../storage";
 import type { Itinerary } from "../types";
 
 export default function Home() {
-  const [saved, setSaved] = useState<Itinerary[]>(() => loadSaved());
+  const [saved, setSaved] = useState<Itinerary[] | null>(null);
+  const [error, setError] = useState("");
+  const [removing, setRemoving] = useState(false);
   const [params] = useSearchParams();
   const authError = authErrorMessage(params.get("auth_error"));
+
+  useEffect(() => {
+    let active = true;
+    async function load() {
+      const existing = await listTrips();
+      for (const trip of loadSaved()) {
+        if (!active) return;
+        if (!existing.some((item) => item.id === trip.id)) existing.push(await saveTrip(trip));
+        removeSaved(trip.id);
+      }
+      if (active) setSaved(existing);
+    }
+    void load().catch((reason: Error) => { if (active) setError(reason.message); });
+    return () => { active = false; };
+  }, []);
+
+  async function remove(id: string) {
+    setRemoving(true);
+    setError("");
+    try {
+      await deleteTrip(id);
+      setSaved((current) => current?.filter((trip) => trip.id !== id) ?? []);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not remove this trip.");
+    } finally {
+      setRemoving(false);
+    }
+  }
 
   return (
     <>
@@ -36,8 +67,11 @@ export default function Home() {
 
       <section className="saved">
         <h2>Saved trips</h2>
-        {saved.length === 0 ? (
-          <p className="saved-empty">Save an itinerary to keep it handy in this browser.</p>
+        {error && <p className="error" role="alert">{error}</p>}
+        {saved === null ? (
+          !error && <p className="hint">Loading saved trips…</p>
+        ) : saved.length === 0 ? (
+          <p className="saved-empty">Save an itinerary to open it from here.</p>
         ) : (
           <ul className="saved-list">
             {saved.map((trip) => (
@@ -50,16 +84,14 @@ export default function Home() {
                   </p>
                 </div>
                 <div className="row-actions">
-                  <Link className="button secondary" to="/itinerary" onClick={() => saveCurrent(trip)}>
+                  <Link className="button secondary" to={`/itinerary/${trip.id}`}>
                     Open
                   </Link>
                   <button
                     type="button"
                     className="text-button"
-                    onClick={() => {
-                      removeSaved(trip.id);
-                      setSaved(loadSaved());
-                    }}
+                    disabled={removing}
+                    onClick={() => void remove(trip.id)}
                   >
                     Remove
                   </button>

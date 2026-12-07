@@ -40,11 +40,6 @@ export function loadSaved(): Itinerary[] {
   }
 }
 
-export function saveTrip(itinerary: Itinerary) {
-  const next = [itinerary, ...loadSaved().filter((trip) => trip.id !== itinerary.id)].slice(0, 8);
-  localStorage.setItem(SAVED_KEY, JSON.stringify(next));
-}
-
 export function removeSaved(id: string) {
   localStorage.setItem(SAVED_KEY, JSON.stringify(loadSaved().filter((trip) => trip.id !== id)));
 }

@@ -147,5 +147,6 @@ export type Itinerary = {
   extras: ExtraSuggestion[];
   warnings: string[];
   dataSource: "sample";
+  dietary?: Dietary[];
   createdAt: string;
 };

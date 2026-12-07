@@ -1,6 +1,7 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { loadDraft, saveDraft } from "../storage";
+import { searchDestinations } from "../api/trips";
 import { DIETARY, INTERESTS, type Dietary, type Interest, type TripDetails } from "../types";
 
 function isoDate(date: Date) {
@@ -29,6 +30,23 @@ export default function TripForm() {
   const [details, setDetails] = useState<TripDetails>(() => loadDraft().details ?? emptyDetails());
   const [stopDraft, setStopDraft] = useState("");
   const [error, setError] = useState("");
+  const [suggestions, setSuggestions] = useState<string[]>([]);
+
+  useEffect(() => {
+    const query = details.destination.trim();
+    setSuggestions([]);
+    if (query.length < 2) return;
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      void searchDestinations(query, controller.signal)
+        .then((results) => { if (!controller.signal.aborted) setSuggestions(results); })
+        .catch(() => {});
+    }, 250);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [details.destination]);
 
   function update<K extends keyof TripDetails>(key: K, value: TripDetails[K]) {
     setDetails((current) => ({ ...current, [key]: value }));
@@ -95,8 +113,13 @@ export default function TripForm() {
           value={details.destination}
           onChange={(event) => update("destination", event.target.value)}
           placeholder="New York City"
+          list="destination-suggestions"
+          maxLength={200}
           required
         />
+        <datalist id="destination-suggestions">
+          {suggestions.map((name) => <option key={name} value={name} />)}
+        </datalist>
       </label>
 
       <fieldset>
@@ -107,8 +130,9 @@ export default function TripForm() {
             onChange={(event) => setStopDraft(event.target.value)}
             placeholder="Brooklyn, a museum neighborhood..."
             aria-label="Extra stop"
+            maxLength={200}
           />
-          <button type="button" className="button secondary" onClick={addStop}>
+          <button type="button" className="button secondary" disabled={details.stops.length >= 24} onClick={addStop}>
             Add stop
           </button>
         </div>

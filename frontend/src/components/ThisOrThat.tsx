@@ -1,6 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { planTrip } from "../api/plan";
+import { getPreferences, savePreferences } from "../api/trips";
 import { loadDraft, saveCurrent, saveDraft } from "../storage";
 import type { Preferences } from "../types";
 
@@ -42,6 +43,15 @@ export default function ThisOrThat() {
   const [step, setStep] = useState(0);
   const [choices, setChoices] = useState<Partial<Preferences>>(draft.preferences ?? {});
   const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    void getPreferences().then((value) => {
+      if (active && value) setChoices((current) => ({ ...value, ...current }));
+    }).catch(() => {});
+    return () => { active = false; };
+  }, []);
 
   if (!draft.details) {
     return (
@@ -66,9 +76,17 @@ export default function ThisOrThat() {
     const preferences = next as Preferences;
     saveDraft({ details, preferences });
     setBusy(true);
-    const itinerary = await planTrip({ ...details, preferences });
-    saveCurrent(itinerary);
-    navigate("/itinerary");
+    setError("");
+    try {
+      await savePreferences(preferences);
+      const itinerary = await planTrip({ ...details, preferences });
+      saveCurrent(itinerary);
+      navigate("/itinerary");
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : "Could not generate the itinerary.");
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
@@ -78,6 +96,7 @@ export default function ThisOrThat() {
       </p>
       <progress className="preference-progress" value={step + 1} max={PAIRS.length} aria-label="Preference questions" />
       <h2>{pair.prompt}</h2>
+      {error && <p className="error" role="alert">{error}</p>}
       <div className="pair">
         <button
           type="button"
@@ -97,7 +116,7 @@ export default function ThisOrThat() {
         </button>
       </div>
       {step > 0 && (
-        <button type="button" className="text-button" onClick={() => setStep(step - 1)}>
+        <button type="button" className="text-button" disabled={busy} onClick={() => setStep(step - 1)}>
           Back
         </button>
       )}

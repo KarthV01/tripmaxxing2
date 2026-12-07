@@ -20,5 +20,5 @@ TripMaxxing is a personalized travel planner that turns a traveler's destination
 
 The first version will plan one- to three-day trips in New York City using curated sample travel data. Users will be able to change their budget or preferences and receive a newly generated itinerary with updated schedules, costs, and alternatives.
 
-Google sign-in and trips saved in this browser are available now. The itinerary can show the destination on a Google map when a Maps API key is set. Live routes, events, and weather are planned for later versions.
+Email accounts, optional Google sign-in, saved trips, quiz preferences, and groups are backed by the FastAPI service. The planner uses sample activity data. Google Maps rendering and driving route estimates are available with their respective API keys. See the [backend setup guide](backend/README.md).
 

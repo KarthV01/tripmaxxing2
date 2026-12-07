@@ -1,4 +1,5 @@
 import os
+from secrets import token_urlsafe
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -10,8 +11,9 @@ from fastapi.responses import Response
 from pydantic import BaseModel
 from starlette.middleware.sessions import SessionMiddleware
 
-from db import create_group, delete_group, get_group, init_db, list_groups, update_group
-from schemas import GroupIn, ProfileError, normalize_group
+from db import append_member, create_group, delete_group, get_group, init_db, list_groups, update_group
+from schemas import GroupIn, ProfileError, ProfileIn, normalize_group
+from travel import owner, router, set_user
 
 ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / ".env")
@@ -35,10 +37,10 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(title="TripMaxxing", lifespan=lifespan)
 app.add_middleware(
     SessionMiddleware,
-    secret_key=SESSION_SECRET or "dev-only-unset",
+    secret_key=SESSION_SECRET or token_urlsafe(48),
     session_cookie="tripmaxxing_session",
     same_site="lax",
-    https_only=False,
+    https_only=FRONTEND_ORIGIN.startswith("https://"),
     max_age=14 * 24 * 60 * 60,
 )
 app.add_middleware(
@@ -60,7 +62,7 @@ class GoogleCode(BaseModel):
 
 def _user_from_profile(profile: dict) -> dict:
     return {
-        "sub": profile.get("sub") or "",
+        "sub": f"google-{profile['sub']}",
         "email": profile.get("email") or "",
         "name": profile.get("name") or profile.get("email") or "Google user",
         "picture": profile.get("picture") or "",
@@ -74,19 +76,19 @@ def _payload(body: GroupIn) -> dict:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
-@app.get("/api/health")
+@router.get("/health")
 def health():
     return {"ok": True, "google_auth": _configured()}
 
 
-@app.get("/api/auth/config")
+@router.get("/auth/config")
 def auth_config():
     if not _configured():
         raise HTTPException(status_code=503, detail="config")
     return {"clientId": CLIENT_ID, "redirectUri": REDIRECT_URI}
 
 
-@app.post("/api/auth/google/code")
+@router.post("/auth/google/code")
 async def google_code(body: GoogleCode, request: Request):
     if not _configured():
         raise HTTPException(status_code=503, detail="config")
@@ -113,49 +115,63 @@ async def google_code(body: GoogleCode, request: Request):
         if user_res.status_code != 200:
             raise HTTPException(status_code=400, detail="profile")
         profile = user_res.json()
-    request.session["user"] = _user_from_profile(profile)
-    return {"user": request.session["user"]}
+    if not profile.get("sub"):
+        raise HTTPException(status_code=400, detail="profile")
+    return set_user(request, _user_from_profile(profile))
 
 
-@app.get("/api/auth/me")
+@router.get("/auth/me")
 def me(request: Request):
+    owner(request)
     return {"user": request.session.get("user")}
 
 
-@app.post("/api/auth/logout")
+@router.post("/auth/logout")
 def logout(request: Request):
     request.session.clear()
     return {"ok": True}
 
 
-@app.get("/api/groups")
-def read_groups():
-    return list_groups()
+@router.get("/groups")
+def read_groups(request: Request):
+    return list_groups(owner(request))
 
 
-@app.post("/api/groups", status_code=201)
-def post_group(body: GroupIn):
-    return create_group(_payload(body))
+@router.post("/groups", status_code=201)
+def post_group(body: GroupIn, request: Request):
+    return create_group(_payload(body), owner(request))
 
 
-@app.get("/api/groups/{group_id}")
-def read_group(group_id: str):
-    group = get_group(group_id)
+@router.get("/groups/{group_id}")
+def read_group(group_id: str, request: Request):
+    group = get_group(group_id, owner(request))
     if group is None:
         raise HTTPException(status_code=404, detail="Group not found.")
     return group
 
 
-@app.put("/api/groups/{group_id}")
-def put_group(group_id: str, body: GroupIn):
-    group = update_group(group_id, _payload(body))
+@router.put("/groups/{group_id}")
+def put_group(group_id: str, body: GroupIn, request: Request):
+    group = update_group(group_id, _payload(body), owner(request))
     if group is None:
         raise HTTPException(status_code=404, detail="Group not found.")
     return group
 
 
-@app.delete("/api/groups/{group_id}", status_code=204)
-def remove_group(group_id: str):
-    if not delete_group(group_id):
+@router.delete("/groups/{group_id}", status_code=204)
+def remove_group(group_id: str, request: Request):
+    if not delete_group(group_id, owner(request)):
         raise HTTPException(status_code=404, detail="Group not found.")
     return Response(status_code=204)
+
+
+@router.post("/groups/{group_id}/members", status_code=201)
+def post_member(group_id: str, body: ProfileIn, request: Request):
+    group = append_member(group_id, owner(request), body.model_dump(), lambda value: _payload(GroupIn.model_validate(value)))
+    if group is None:
+        raise HTTPException(status_code=404, detail="Group not found.")
+    return group
+
+
+app.include_router(router)
+app.include_router(router, prefix="/api", include_in_schema=False)

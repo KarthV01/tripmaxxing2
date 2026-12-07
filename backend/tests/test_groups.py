@@ -82,6 +82,13 @@ class GroupApiTests(unittest.TestCase):
             self.assertEqual(listed.status_code, 200)
             self.assertEqual(listed.json()[0]["id"], body["id"])
 
+            appended = client.post(f"/groups/{body['id']}/members", json=member("Sam"))
+            self.assertEqual(appended.status_code, 201, appended.text)
+            self.assertEqual([profile["name"] for profile in appended.json()["members"]], ["Maya", "Jordan", "Sam"])
+            with TestClient(app) as other:
+                self.assertEqual(other.get("/groups").json(), [])
+                self.assertEqual(other.post(f"/groups/{body['id']}/members", json=member("Alex")).status_code, 404)
+
             updated = client.put(
                 f"/api/groups/{body['id']}",
                 json={

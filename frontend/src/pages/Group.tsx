@@ -1,6 +1,6 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
-import { deleteGroup, getGroup, listGroups, saveGroup } from "../api/groups";
+import { addGroupMember, deleteGroup, getGroup, listGroups, saveGroup } from "../api/groups";
 import {
   DIETARY,
   INTERESTS,
@@ -376,7 +376,7 @@ export default function Group() {
     setSaving(true);
     setError("");
     try {
-      const saved = await saveGroup({
+      const draft = {
         ...group,
         name: clean(group.name),
         members: group.members.map((member) => ({
@@ -384,7 +384,14 @@ export default function Group() {
           name: clean(member.name),
           destination: clean(member.destination),
         })),
-      });
+      };
+      const previous = savedGroups.find((item) => item.id === draft.id);
+      const onlyAppended = previous && previous.name === draft.name &&
+        draft.members.length === previous.members.length + 1 &&
+        previous.members.every((member, index) => JSON.stringify(member) === JSON.stringify(draft.members[index]));
+      const saved = onlyAppended
+        ? await addGroupMember(previous.id, draft.members[previous.members.length])
+        : await saveGroup(draft);
       loadedId.current = saved.id;
       setGroup({ id: saved.id, name: saved.name, members: saved.members });
       setSelectedId((current) =>

@@ -71,6 +71,17 @@ CREATE TABLE IF NOT EXISTS profiles (
 );
 
 CREATE INDEX IF NOT EXISTS profiles_group_id ON profiles(group_id);
+CREATE TABLE IF NOT EXISTS accounts (
+    id TEXT PRIMARY KEY, email TEXT UNIQUE NOT NULL, name TEXT NOT NULL,
+    salt BLOB NOT NULL, password_hash BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS trips (
+    owner TEXT NOT NULL, id TEXT NOT NULL, payload TEXT NOT NULL,
+    PRIMARY KEY (owner, id)
+);
+CREATE TABLE IF NOT EXISTS preferences (
+    owner TEXT PRIMARY KEY, payload TEXT NOT NULL
+);
 """
 
 
@@ -98,6 +109,9 @@ def connect() -> Iterator[sqlite3.Connection]:
 def init_db() -> None:
     with connect() as conn:
         conn.executescript(SCHEMA)
+        conn.execute("BEGIN IMMEDIATE")
+        if "owner" not in {column["name"] for column in conn.execute("PRAGMA table_info(groups)")}:
+            conn.execute("ALTER TABLE groups ADD COLUMN owner TEXT")
 
 
 def _now() -> str:
@@ -113,8 +127,8 @@ def _member_id(requested: str | None, taken: set[str]) -> str:
     return new_id
 
 
-def _insert_members(conn: sqlite3.Connection, group_id: str, members: list[dict], taken: set[str]) -> None:
-    for position, member in enumerate(members):
+def _insert_members(conn: sqlite3.Connection, group_id: str, members: list[dict], taken: set[str], offset: int = 0) -> None:
+    for position, member in enumerate(members, start=offset):
         conn.execute(
             """
             INSERT INTO profiles (
@@ -201,15 +215,15 @@ def _assemble(conn: sqlite3.Connection, group: sqlite3.Row) -> dict:
     }
 
 
-def list_groups() -> list[dict]:
+def list_groups(owner: str) -> list[dict]:
     with connect() as conn:
-        groups = conn.execute("SELECT * FROM groups ORDER BY updated_at DESC, name").fetchall()
+        groups = conn.execute("SELECT * FROM groups WHERE owner = ? ORDER BY updated_at DESC, name", (owner,)).fetchall()
         return [_assemble(conn, group) for group in groups]
 
 
-def get_group(group_id: str) -> dict | None:
+def get_group(group_id: str, owner: str) -> dict | None:
     with connect() as conn:
-        group = conn.execute("SELECT * FROM groups WHERE id = ?", (group_id,)).fetchone()
+        group = conn.execute("SELECT * FROM groups WHERE id = ? AND owner = ?", (group_id, owner)).fetchone()
         if group is None:
             return None
         return _assemble(conn, group)
@@ -223,26 +237,28 @@ def _taken_ids(conn: sqlite3.Connection, group_id: str | None) -> set[str]:
     return {row["id"] for row in rows}
 
 
-def create_group(payload: dict) -> dict:
+def create_group(payload: dict, owner: str) -> dict:
     group_id = str(uuid4())
     now = _now()
     with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         taken = _taken_ids(conn, None)
         conn.execute(
-            "INSERT INTO groups (id, name, created_at, updated_at) VALUES (?, ?, ?, ?)",
-            (group_id, payload["name"], now, now),
+            "INSERT INTO groups (id, name, created_at, updated_at, owner) VALUES (?, ?, ?, ?, ?)",
+            (group_id, payload["name"], now, now, owner),
         )
         _insert_members(conn, group_id, payload["members"], taken)
-    saved = get_group(group_id)
+    saved = get_group(group_id, owner)
     if saved is None:
         raise RuntimeError("Group was not saved.")
     return saved
 
 
-def update_group(group_id: str, payload: dict) -> dict | None:
+def update_group(group_id: str, payload: dict, owner: str) -> dict | None:
     now = _now()
     with connect() as conn:
-        existing = conn.execute("SELECT id FROM groups WHERE id = ?", (group_id,)).fetchone()
+        conn.execute("BEGIN IMMEDIATE")
+        existing = conn.execute("SELECT id FROM groups WHERE id = ? AND owner = ?", (group_id, owner)).fetchone()
         if existing is None:
             return None
         taken = _taken_ids(conn, group_id)
@@ -252,10 +268,25 @@ def update_group(group_id: str, payload: dict) -> dict | None:
         )
         conn.execute("DELETE FROM profiles WHERE group_id = ?", (group_id,))
         _insert_members(conn, group_id, payload["members"], taken)
-    return get_group(group_id)
+    return get_group(group_id, owner)
 
 
-def delete_group(group_id: str) -> bool:
+def delete_group(group_id: str, owner: str) -> bool:
     with connect() as conn:
-        cursor = conn.execute("DELETE FROM groups WHERE id = ?", (group_id,))
+        cursor = conn.execute("DELETE FROM groups WHERE id = ? AND owner = ?", (group_id, owner))
         return cursor.rowcount > 0
+
+
+def append_member(group_id: str, owner: str, member: dict, normalize) -> dict | None:
+    with connect() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        row = conn.execute("SELECT * FROM groups WHERE id = ? AND owner = ?", (group_id, owner)).fetchone()
+        if row is None:
+            return None
+        group = _assemble(conn, row)
+        offset = len(group["members"])
+        validated = normalize({"name": group["name"], "members": [*group["members"], member]})
+        _insert_members(conn, group_id, validated["members"][offset:], _taken_ids(conn, None), offset)
+        conn.execute("UPDATE groups SET updated_at = ? WHERE id = ?", (_now(), group_id))
+        row = conn.execute("SELECT * FROM groups WHERE id = ?", (group_id,)).fetchone()
+        return _assemble(conn, row)
