@@ -22,3 +22,5 @@ The first version will plan one- to three-day trips in New York City using curat
 
 Email accounts, optional Google sign-in, saved trips, quiz preferences, and groups are backed by the FastAPI service. The planner uses sample activity data. The itinerary map uses Leaflet, OpenStreetMap tiles, and Photon place lookup. Driving route estimates use the optional Google Routes key. See the [backend setup guide](backend/README.md).
 
+The planner looks up the destination with Photon and uses its coordinates to fetch daily Open-Meteo forecasts. High precipitation probability, strong wind gusts, and temperature extremes lower the ranking of outdoor options. Trips can still be planned when forecasts are unavailable. Configured driving estimates contribute to scheduled stop travel time.
+

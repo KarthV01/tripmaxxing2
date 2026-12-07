@@ -132,8 +132,15 @@ class Activity(Replacement):
     travelMinFromPrevious: int = Field(ge=0)
 
 
+class DailyForecast(BaseModel):
+    highC: float = Field(allow_inf_nan=False)
+    precipitationPct: float = Field(ge=0, le=100)
+    gustKph: float = Field(ge=0, allow_inf_nan=False)
+
+
 class Day(BaseModel):
     date: date
+    forecast: DailyForecast | None = None
     activities: list[Activity] = Field(max_length=24)
     dayCostUsd: float = Field(ge=0, allow_inf_nan=False)
 

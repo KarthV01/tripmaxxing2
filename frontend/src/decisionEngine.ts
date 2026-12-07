@@ -1,4 +1,4 @@
-import type { CostPreference, Crowd, FoodStyle, Pace, Setting } from "./types";
+import type { CostPreference, Crowd, DailyForecast, FoodStyle, Pace, Setting } from "./types";
 
 type Coordinates = { lat: number; lng: number };
 export type DecisionCategory = "food" | "activity" | "destination" | "lodging" | "transport";
@@ -43,14 +43,15 @@ export type DecisionContext = {
   preferredMode?: string;
   costPreference?: CostPreference;
   includeTicketed?: boolean;
+  forecast?: DailyForecast;
 };
 
 type Signal = "price" | "rating" | "proximity" | "interests" | "cuisine" | "foodStyle"
-  | "setting" | "crowd" | "pace" | "variety" | "amenities" | "mode" | "journeyTime";
+  | "setting" | "crowd" | "pace" | "variety" | "amenities" | "mode" | "journeyTime" | "weather";
 
 const WEIGHTS: Record<DecisionCategory, Partial<Record<Signal, number>>> = {
-  food: { price: 18, rating: 15, proximity: 17, cuisine: 24, foodStyle: 18, crowd: 8 },
-  activity: { price: 12, rating: 10, proximity: 14, interests: 30, setting: 14, crowd: 6, pace: 8, variety: 6 },
+  food: { price: 18, rating: 15, proximity: 17, cuisine: 24, foodStyle: 18, crowd: 8, weather: 30 },
+  activity: { price: 12, rating: 10, proximity: 14, interests: 30, setting: 14, crowd: 6, pace: 8, variety: 6, weather: 50 },
   destination: { price: 19, rating: 10, proximity: 20, interests: 30, setting: 15, crowd: 6 },
   lodging: { price: 25, rating: 15, proximity: 27, amenities: 25, crowd: 8 },
   transport: { price: 22, rating: 8, proximity: 10, mode: 30, journeyTime: 30 },
@@ -113,6 +114,10 @@ export function rankTripOptions<T extends TripOption>(
     const costScale = context.costPreference === "cheapest" ? 0.5 : context.costPreference === "flexible" ? 2 : 1;
     const priceReference = (maxCostUsd || 100) * costScale;
     const duration = option.durationMin;
+    const forecast = context.forecast;
+    const adverseWeather = forecast && (
+      forecast.precipitationPct >= 60 || forecast.highC <= 0 || forecast.highC >= 35 || forecast.gustKph >= 50
+    );
     const values: Record<Signal, number> = {
       price: 1 / (1 + option.priceUsd / priceReference),
       rating: validAmount(option.rating) ? clamp(option.rating / 5) : 0,
@@ -130,6 +135,7 @@ export function rankTripOptions<T extends TripOption>(
       mode: Number(Boolean(context.preferredMode && option.mode
         && normalize(context.preferredMode) === normalize(option.mode))),
       journeyTime: validAmount(duration) ? 1 / (1 + duration / 60) : 0,
+      weather: adverseWeather && option.setting === "outdoors" ? -1 : 0,
     };
     const contributions = Object.fromEntries(weights.map(([signal, weight]) => [signal, values[signal] * weight]));
     const score = Object.values(contributions).reduce((sum, points) => sum + points, 0);
