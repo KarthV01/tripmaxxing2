@@ -109,8 +109,11 @@ export type Activity = {
   travelMinFromPrevious: number;
 };
 
+export type DailyForecast = { highC: number; precipitationPct: number; gustKph: number };
+
 export type DayPlan = {
   date: string;
+  forecast?: DailyForecast | null;
   activities: Activity[];
   dayCostUsd: number;
 };

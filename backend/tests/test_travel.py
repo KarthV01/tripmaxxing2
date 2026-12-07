@@ -47,6 +47,8 @@ class TravelApiTests(unittest.TestCase):
             "swaps": [], "extras": [], "warnings": [], "dataSource": "sample", "createdAt": "2026-12-06T10:00:00Z",
             "dietary": ["Vegan"],
         }
+        forecast = {"highC": 14, "precipitationPct": 80, "gustKph": 25}
+        itinerary["days"][0]["forecast"] = forecast
         self.assertEqual(self.client.post("/trips", json=itinerary).status_code, 201)
         alternatives = self.client.post("/trips/trip-test/alternatives", json={"dayIndex": 0, "activityId": place["id"]})
         self.assertEqual(alternatives.status_code, 200, alternatives.text)
@@ -56,7 +58,9 @@ class TravelApiTests(unittest.TestCase):
         credentials = {"email": "maya@example.com", "password": "long unique password"}
         self.assertEqual(self.client.post("/auth/register", json={**credentials, "name": "Maya"}).status_code, 201)
         self.assertEqual(self.client.get("/preferences").json(), preferences)
-        self.assertEqual(self.client.get("/trips/trip-test").status_code, 200)
+        saved_trip = self.client.get("/trips/trip-test")
+        self.assertEqual(saved_trip.status_code, 200)
+        self.assertEqual(saved_trip.json()["days"][0]["forecast"], forecast)
         self.client.post("/auth/logout")
         self.assertEqual(self.client.get("/trips").json(), [])
         self.assertEqual(self.client.get("/trips/trip-test").status_code, 404)

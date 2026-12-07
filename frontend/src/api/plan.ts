@@ -1,11 +1,14 @@
 import type { CatalogPlace } from "../data/places";
 import { send } from "./client";
+import { calculateRoute } from "./trips";
+import { getForecast } from "./weather";
 import { rankTripOptions } from "../decisionEngine";
 import { DIETARY } from "../types";
 import type {
   Activity,
   ActivityKind,
   DayPlan,
+  DailyForecast,
   ExtraSuggestion,
   Itinerary,
   SwapOption,
@@ -16,8 +19,22 @@ const DAY_LIMIT = 5;
 const DAY_START_MIN = 9 * 60 + 30;
 
 export async function planTrip(request: TripRequest): Promise<Itinerary> {
-  const { candidates } = await send<{ candidates: CatalogPlace[] }>("/trips/generate", "POST", request);
-  return buildItinerary(request, candidates);
+  const { dates } = datesBetween(request.startDate, request.endDate);
+  const [{ candidates }, forecasts, stopTravel] = await Promise.all([
+    send<{ candidates: CatalogPlace[] }>("/trips/generate", "POST", request),
+    getForecast(request.destination, dates),
+    Promise.all(request.stops.slice(0, dates.length).map(async (stop) => {
+      try {
+        const route = await calculateRoute([request.destination, stop]);
+        const seconds = Number(route.duration.replace(/s$/, ""));
+        if (Number.isFinite(seconds) && seconds >= 0) return Math.ceil(seconds / 60);
+      } catch {
+        // Fall back to the sample travel time when routing is unavailable.
+      }
+      return undefined;
+    })),
+  ]);
+  return buildItinerary(request, candidates, forecasts, stopTravel);
 }
 
 export function applyCheaperSwap(itinerary: Itinerary, dayIndex: number): Itinerary {
@@ -49,17 +66,23 @@ export function applyCheaperSwap(itinerary: Itinerary, dayIndex: number): Itiner
   };
 }
 
-function buildItinerary(request: TripRequest, candidates: CatalogPlace[]): Itinerary {
+function buildItinerary(
+  request: TripRequest,
+  candidates: CatalogPlace[],
+  forecasts: Map<string, DailyForecast>,
+  stopTravel: (number | undefined)[],
+): Itinerary {
   const { dates, truncated } = datesBetween(request.startDate, request.endDate);
   const used = new Set<string>();
   const purse = { remaining: request.budget };
   const days: DayPlan[] = dates.map((date, dayIndex) => {
-    const activities = scheduleDay(request, candidates, dayIndex, purse, used);
-    return { date, activities, dayCostUsd: sumPrices(activities) };
+    const forecast = forecasts.get(date);
+    const activities = scheduleDay(request, candidates, dayIndex, purse, used, forecast, stopTravel[dayIndex]);
+    return { date, forecast, activities, dayCostUsd: sumPrices(activities) };
   });
 
   const swaps = days.flatMap((day, dayIndex) => {
-    const swap = findSwap(request, candidates, day.activities, dayIndex, used);
+    const swap = findSwap(request, candidates, day.activities, dayIndex, used, day.forecast ?? undefined);
     return swap ? [swap] : [];
   });
 
@@ -68,6 +91,9 @@ function buildItinerary(request: TripRequest, candidates: CatalogPlace[]): Itine
     .map((place) => toExtra(place, request.destination));
 
   const warnings: string[] = [];
+  if (forecasts.size < dates.length) {
+    warnings.push("Open-Meteo forecasts were unavailable for some trip dates.");
+  }
   const daysWithoutLunch = days.filter((day) => !day.activities.some((activity) => activity.kind === "lunch"));
   if (daysWithoutLunch.length) {
     warnings.push(`No matching lunch was scheduled for ${daysWithoutLunch.map((day) => day.date).join(", ")} within the trip budget.`);
@@ -103,6 +129,8 @@ function scheduleDay(
   dayIndex: number,
   purse: { remaining: number },
   used: Set<string>,
+  forecast?: DailyForecast,
+  stopTravelMin?: number,
 ): Activity[] {
   const slots: ActivityKind[] =
     request.preferences.pace === "packed"
@@ -127,14 +155,14 @@ function scheduleDay(
           durationMin: 60,
           priceUsd: 0,
           rating: 4.5,
-          travelMinFromPrevious: previous ? 30 : 0,
+          travelMinFromPrevious: stopTravelMin ?? (previous ? 30 : 0),
         }),
       );
       return;
     }
 
     const kind = slot as CatalogPlace["kind"];
-    const place = pickPlace(request, available(candidates, used), kind, purse.remaining, hasMeal);
+    const place = pickPlace(request, available(candidates, used), kind, purse.remaining, hasMeal, forecast, previous?.kind);
     if (!place) return;
     used.add(place.id);
     purse.remaining -= place.priceUsd;
@@ -164,16 +192,18 @@ function pickPlace(
   kind: CatalogPlace["kind"],
   remainingBudget: number,
   hasMeal: boolean,
+  forecast?: DailyForecast,
+  previousKind?: ActivityKind,
 ): CatalogPlace | null {
   const pool = candidates.filter((place) => place.kind === kind);
   if (pool.length === 0) return null;
-  const reserve = kind === "activity" ? mealReserve(request, candidates, hasMeal) : 0;
-  return rank(request, pool, Math.max(0, remainingBudget - reserve))[0] ?? null;
+  const reserve = kind === "activity" ? mealReserve(request, candidates, hasMeal, forecast) : 0;
+  return rank(request, pool, Math.max(0, remainingBudget - reserve), forecast, previousKind)[0] ?? null;
 }
 
-function mealReserve(request: TripRequest, candidates: CatalogPlace[], hasMeal: boolean) {
+function mealReserve(request: TripRequest, candidates: CatalogPlace[], hasMeal: boolean, forecast?: DailyForecast) {
   if (hasMeal) return 0;
-  const meals = rank(request, candidates.filter((place) => place.kind === "lunch"));
+  const meals = rank(request, candidates.filter((place) => place.kind === "lunch"), undefined, forecast);
   if (meals.length === 0) return 0;
   return Math.min(...meals.map((place) => place.priceUsd));
 }
@@ -184,15 +214,19 @@ function findSwap(
   activities: Activity[],
   dayIndex: number,
   used: Set<string>,
+  forecast?: DailyForecast,
 ): SwapOption | null {
   const target = [...activities]
     .filter((activity) => activity.kind !== "stop" && activity.priceUsd > 0)
     .sort((a, b) => b.priceUsd - a.priceUsd)[0];
   if (!target || target.kind === "stop") return null;
 
-  const alternatives = rank(request, available(candidates, used)
-    .filter((place) => place.kind === target.kind && place.priceUsd < target.priceUsd))
-    .sort((a, b) => a.priceUsd - b.priceUsd);
+  const alternatives = rank(
+    request,
+    available(candidates, used).filter((place) => place.kind === target.kind && place.priceUsd < target.priceUsd),
+    target.priceUsd,
+    forecast,
+  ).sort((a, b) => a.priceUsd - b.priceUsd);
   const replacement = alternatives[0];
   if (!replacement) return null;
   used.add(replacement.id);
@@ -218,18 +252,26 @@ function available(candidates: CatalogPlace[], used: Set<string>) {
   return candidates.filter((place) => !used.has(place.id));
 }
 
-function rank(request: TripRequest, places: CatalogPlace[], maxCostUsd?: number) {
+function rank(
+  request: TripRequest,
+  places: CatalogPlace[],
+  maxCostUsd?: number,
+  forecast?: DailyForecast,
+  previousKind?: ActivityKind,
+) {
   const context = {
     ...request.preferences,
     foodStyle: request.preferences.food,
     interests: request.interests,
     dietary: request.dietary,
     maxCostUsd,
+    forecast,
   };
   const options = places.map((place) => ({
     ...place,
     name: withCity(place, request.destination).name,
     tags: [place.category, ...(place.tags ?? [])],
+    travelMin: previousKind ? travelMinutes(previousKind, place.kind) : undefined,
     dietary: DIETARY.filter((need) => !place.blockedBy.includes(need)),
   }));
   return [
@@ -251,8 +293,8 @@ function travelMinutes(from: ActivityKind, to: ActivityKind) {
 
 function retime(activities: Activity[]) {
   let cursor = DAY_START_MIN;
-  return activities.map((activity, index) => {
-    if (index > 0) cursor += activity.travelMinFromPrevious;
+  return activities.map((activity) => {
+    cursor += activity.travelMinFromPrevious;
     const start = cursor;
     const end = start + activity.durationMin;
     cursor = end;

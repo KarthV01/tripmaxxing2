@@ -14,6 +14,13 @@ export default function DayCard({ day, swap, onSwap }: DayCardProps) {
         <h2>{formatDate(day.date)}</h2>
         <p>{formatMoney(day.dayCostUsd)}</p>
       </header>
+      {day.forecast && (
+        <p className="note">
+          Forecast from Open-Meteo · High {Math.round(day.forecast.highC)}°C ·{" "}
+          {Math.round(day.forecast.precipitationPct)}% chance of precipitation ·{" "}
+          Gusts up to {Math.round(day.forecast.gustKph)} km/h
+        </p>
+      )}
       <ol className="activities">
         {day.activities.map((activity) => (
           <li key={activity.id}>
