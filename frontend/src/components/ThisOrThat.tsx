@@ -76,6 +76,7 @@ export default function ThisOrThat() {
       <p className="step">
         {step + 1} of {PAIRS.length} · {draft.details.destination}
       </p>
+      <progress className="preference-progress" value={step + 1} max={PAIRS.length} aria-label="Preference questions" />
       <h2>{pair.prompt}</h2>
       <div className="pair">
         <button

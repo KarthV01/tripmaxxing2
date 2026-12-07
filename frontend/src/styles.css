@@ -49,6 +49,17 @@ a {
   text-decoration: none;
 }
 
+.brand-mark {
+  display: grid;
+  width: 2rem;
+  aspect-ratio: 1;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--green);
+  color: #fff;
+  font: 1.1rem/1 system-ui, sans-serif;
+}
+
 .nav {
   display: flex;
   flex-wrap: wrap;
@@ -159,12 +170,85 @@ a {
   margin-top: 0;
 }
 
-.hero-actions .note {
-  flex-basis: 100%;
+.main:has(.hero) {
+  width: min(1200px, calc(100% - 2rem));
 }
 
-.signed-in {
-  margin-top: 0.25rem;
+.hero {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  background: #e9eddf;
+  border-radius: 28px;
+  overflow: hidden;
+}
+
+.hero-copy {
+  align-self: center;
+  padding: clamp(1.5rem, 5vw, 5rem);
+}
+
+.hero h1 {
+  font-size: clamp(3.5rem, 7vw, 7rem);
+  overflow-wrap: normal;
+}
+
+.hero h1 em {
+  display: block;
+  color: var(--green);
+}
+
+.hero-actions {
+  margin-top: 1.5rem;
+}
+
+.hero-actions .button {
+  gap: 0.6rem;
+}
+
+.hero-actions .secondary {
+  background: transparent;
+  box-shadow: inset 0 0 0 1px #a4b29d;
+}
+
+.hero-photo {
+  position: relative;
+  min-height: 28rem;
+  margin: 0;
+  background: var(--green);
+}
+
+.hero-photo img {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.hero-photo figcaption {
+  position: absolute;
+  right: 1rem;
+  bottom: 1rem;
+  padding: 0.4rem 0.8rem;
+  border-radius: 999px;
+  background: var(--paper);
+  font-size: 0.8rem;
+}
+
+.saved-empty {
+  margin: 0;
+  padding: 1.25rem;
+  border: 1px dashed #a4b29d;
+  border-radius: 16px;
+  color: var(--muted);
+}
+
+:focus-visible {
+  outline: 2px solid #775214;
+  outline-offset: 3px;
+}
+
+.button:not(:disabled):hover {
+  box-shadow: inset 0 0 0 2px #9caf85;
 }
 
 .form,
@@ -185,12 +269,26 @@ a {
   padding: 0;
 }
 
+.form label {
+  font-weight: 600;
+}
+
+.form > fieldset:not(.question-fields) {
+  min-width: 0;
+  margin: 0;
+  padding: 0.7rem 1rem 1rem;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+}
+
 input {
   width: 100%;
   padding: 0.65rem 0.75rem;
-  border: 1px solid #d9d1c6;
+  min-width: 0;
+  border: 1px solid #b7bbae;
   border-radius: 10px;
-  background: #fff;
+  background: #fafbf7;
+  color: var(--ink);
   font: inherit;
 }
 
@@ -229,17 +327,24 @@ input {
 }
 
 .choice {
-  min-width: 12rem;
-  padding: 1rem;
+  flex: 1 1 13rem;
+  min-height: 6rem;
+  padding: 1.25rem;
   border-radius: 14px;
   text-align: left;
 }
 
+.chip:hover,
+.choice:hover,
+.member:hover {
+  border-color: var(--green);
+}
+
 .chip.selected,
 .choice.selected {
-  border-color: #0f6e6b;
-  background: #e7f3f2;
-  color: #0f6e6b;
+  border-color: var(--green);
+  background: var(--wash);
+  color: var(--green);
 }
 
 .stops {
@@ -273,7 +378,17 @@ input {
 
 .choices h2 {
   margin: 0;
-  font-size: 1.4rem;
+  font: 400 2.25rem/1.1 var(--display);
+}
+
+.step {
+  color: var(--muted);
+}
+
+.preference-progress {
+  width: 100%;
+  height: 0.55rem;
+  accent-color: var(--green);
 }
 
 .main:has(.group-screen) {
@@ -332,7 +447,7 @@ input {
   margin: 0;
   padding: 0.75rem 0.9rem;
   border-radius: 12px;
-  background: #e7f3f2;
+  background: var(--wash);
 }
 
 .member-list,
@@ -367,8 +482,8 @@ input {
 }
 
 .member.selected {
-  border-color: #0f6e6b;
-  background: #e7f3f2;
+  border-color: var(--green);
+  background: var(--wash);
 }
 
 .member small,
@@ -442,7 +557,8 @@ input {
 }
 
 .banner {
-  background: #e7f3f2;
+  background: var(--wash);
+  color: var(--green);
 }
 
 .banner.over,
@@ -464,7 +580,7 @@ input {
 }
 
 .saved {
-  margin-top: 1.5rem;
+  margin-top: 2rem;
 }
 
 .saved h2,
@@ -473,6 +589,13 @@ input {
 .trip-map h2,
 .activity h3 {
   margin: 0;
+}
+
+.saved h2,
+.day h2,
+.trip-map h2,
+.extras h2 {
+  font: 400 2rem/1.1 var(--display);
 }
 
 .trip-map {
@@ -505,8 +628,26 @@ input {
 }
 
 .day {
-  padding-top: 0.5rem;
-  border-top: 1px solid #e4ddd2;
+  padding: clamp(1rem, 3vw, 1.5rem);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  background: #fafbf7;
+}
+
+.days,
+.extras {
+  margin-block: 1.5rem;
+}
+
+.activities > li {
+  margin-left: 0.25rem;
+  padding: 0.7rem 0 0.7rem 1rem;
+  border-left: 2px solid #afbea8;
+}
+
+.day-header p {
+  margin: 0;
+  color: var(--green);
 }
 
 .day-header,
@@ -576,6 +717,17 @@ input {
   border-top: 1px solid #e4ddd2;
 }
 
+.saved-card {
+  padding: 1rem 1.25rem;
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: #fff;
+}
+
+.saved-card h3 {
+  margin: 0 0 0.25rem;
+}
+
 .extras span,
 .saved-card p,
 .travel {
@@ -587,6 +739,25 @@ input {
 }
 
 @media (max-width: 800px) {
+  .topbar {
+    flex-wrap: wrap;
+    gap: 0.65rem;
+  }
+
+  .nav {
+    order: 1;
+    flex-basis: 100%;
+    gap: 0.15rem;
+  }
+
+  .hero {
+    grid-template-columns: 1fr;
+  }
+
+  .hero-photo {
+    min-height: clamp(14rem, 52vw, 24rem);
+  }
+
   .split,
   .split-2 {
     grid-template-columns: 1fr;
@@ -607,6 +778,10 @@ input {
 }
 
 @media (max-width: 640px) {
+  .account span {
+    display: none;
+  }
+
   .group-layout,
   .inline,
   .member-row {

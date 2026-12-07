@@ -1,56 +1,43 @@
 import { useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import { authErrorMessage, GoogleSignInButton, useAuth } from "../auth";
+import { authErrorMessage } from "../auth";
 import { formatDate, formatMoney } from "../format";
 import { loadSaved, removeSaved, saveCurrent } from "../storage";
 import type { Itinerary } from "../types";
 
 export default function Home() {
   const [saved, setSaved] = useState<Itinerary[]>(() => loadSaved());
-  const { user, loading } = useAuth();
   const [params] = useSearchParams();
   const authError = authErrorMessage(params.get("auth_error"));
 
   return (
     <>
-      <section className="panel hero">
-        <p className="eyebrow">Discover · Plan · Travel</p>
-        <h1>Plan smarter. Travel better.</h1>
-        <p className="lede">
-          TripMaxxing turns a destination, dates, and a budget into a day-by-day itinerary.
-        </p>
-        {authError ? <p className="error">{authError}</p> : null}
-        <div className="hero-actions">
-          {loading ? (
-            <p className="note">Checking sign-in…</p>
-          ) : user ? (
-            <>
-              <Link className="button" to="/plan">
-                Start planning
-              </Link>
-              <Link className="button secondary" to="/group">
-                Plan a group
-              </Link>
-              <p className="note signed-in">Signed in as {user.email || user.name}</p>
-            </>
-          ) : (
-            <>
-              <GoogleSignInButton className="button">Sign in with Google</GoogleSignInButton>
-              <Link className="button secondary" to="/plan">
-                Start planning
-              </Link>
-              <Link className="button secondary" to="/group">
-                Plan a group
-              </Link>
-            </>
-          )}
+      <section className="hero">
+        <div className="hero-copy">
+          <h1>Make a little time <em>for elsewhere.</em></h1>
+          <p className="lede">
+            Pick a destination, set your budget, and build a day-by-day itinerary around what you love.
+          </p>
+          {authError ? <p className="error" role="alert">{authError}</p> : null}
+          <div className="hero-actions">
+            <Link className="button" to="/plan">Start planning <span aria-hidden="true">↗</span></Link>
+            <Link className="button secondary" to="/group">Plan with a group</Link>
+          </div>
         </div>
+        <figure className="hero-photo">
+          <img
+            src="https://images.unsplash.com/photo-1530476219733-88085e45aa2c?auto=format&fit=crop&w=1000&q=85"
+            alt="Cliffside houses overlooking the Mediterranean in Positano"
+            fetchPriority="high"
+          />
+          <figcaption>Positano, Italy</figcaption>
+        </figure>
       </section>
 
       <section className="saved">
-        <h2>Saved in this browser</h2>
+        <h2>Saved trips</h2>
         {saved.length === 0 ? (
-          <p className="lede">Trips you save show up here after you generate one.</p>
+          <p className="saved-empty">Save an itinerary to keep it handy in this browser.</p>
         ) : (
           <ul className="saved-list">
             {saved.map((trip) => (
