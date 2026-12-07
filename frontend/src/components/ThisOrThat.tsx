@@ -97,7 +97,7 @@ export default function ThisOrThat() {
   return (
     <div className="choices">
       <p className="step">
-        {step + 1} of {PAIRS.length} · {draft.details.destination}
+        {step + 1} of {PAIRS.length + 1} · {draft.details.destination}
       </p>
       <progress className="preference-progress" value={step + 1} max={PAIRS.length + 1} aria-label="Preference questions" />
       {pair ? <>
@@ -134,6 +134,10 @@ export default function ThisOrThat() {
               />
             </label>
           ))}
+          <p className="lede">
+            The sample planner has no verified accessibility data and will skip places when you require an accessibility feature.
+            Lodging and transport preferences are saved for future recommendations.
+          </p>
           <label className="field">
             Spending preference
             <select value={choices.costPreference ?? "balanced"} onChange={(event) => {
@@ -169,7 +173,7 @@ export default function ThisOrThat() {
             </select>
           </label>
           {error && <p role="alert">{error}</p>}
-          <button type="submit" className="button primary" disabled={busy}>
+          <button type="submit" className="button" disabled={busy}>
             {busy ? "Creating itinerary…" : "Create itinerary"}
           </button>
         </form>

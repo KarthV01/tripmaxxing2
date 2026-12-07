@@ -170,7 +170,7 @@ function pickPlace(
 
 function mealReserve(request: TripRequest, used: Set<string>, hasMeal: boolean) {
   if (hasMeal) return 0;
-  const meals = available(request, used).filter((place) => place.kind === "lunch");
+  const meals = rank(request, available(request, used).filter((place) => place.kind === "lunch"));
   if (meals.length === 0) return 0;
   return Math.min(...meals.map((place) => place.priceUsd));
 }
@@ -186,8 +186,8 @@ function findSwap(
     .sort((a, b) => b.priceUsd - a.priceUsd)[0];
   if (!target || target.kind === "stop") return null;
 
-  const alternatives = available(request, used)
-    .filter((place) => place.kind === target.kind && place.priceUsd < target.priceUsd)
+  const alternatives = rank(request, available(request, used)
+    .filter((place) => place.kind === target.kind && place.priceUsd < target.priceUsd))
     .sort((a, b) => a.priceUsd - b.priceUsd || b.rating - a.rating);
   const replacement = alternatives[0];
   if (!replacement) return null;
@@ -216,7 +216,7 @@ function available(request: TripRequest, used: Set<string>) {
   );
 }
 
-function rank(request: TripRequest, places: CatalogPlace[], maxCostUsd: number) {
+function rank(request: TripRequest, places: CatalogPlace[], maxCostUsd?: number) {
   const context = {
     ...request.preferences,
     foodStyle: request.preferences.food,
@@ -226,12 +226,16 @@ function rank(request: TripRequest, places: CatalogPlace[], maxCostUsd: number) 
   };
   const options = places.map((place) => ({
     ...place,
-    name: place.title,
+    name: withCity(place, request.destination).name,
+    tags: [place.category, ...(place.tags ?? [])],
     dietary: DIETARY.filter((need) => !place.blockedBy.includes(need)),
   }));
   return [
     ...rankTripOptions("activity", options.filter((place) => place.kind === "activity"), context),
-    ...rankTripOptions("food", options.filter((place) => place.kind !== "activity"), context),
+    ...rankTripOptions("food", options.filter((place) => place.kind !== "activity"), {
+      ...context,
+      includeTicketed: undefined,
+    }),
   ]
     .sort((a, b) => b.score - a.score || a.option.priceUsd - b.option.priceUsd || a.option.id.localeCompare(b.option.id))
     .map(({ option }) => option);

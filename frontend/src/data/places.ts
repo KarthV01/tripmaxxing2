@@ -13,12 +13,16 @@ export type CatalogPlace = {
   crowd: "popular" | "quiet";
   kind: "activity" | "lunch" | "dinner";
   foodStyle?: "local" | "iconic";
+  tags?: string[];
+  cuisines?: string[];
+  ticketed?: boolean;
   blockedBy: Dietary[];
 };
 
 export const PLACES: CatalogPlace[] = [
   {
     id: "neighborhood-walk",
+    ticketed: false,
     title: "Neighborhood walk in {city}",
     category: "Outdoors",
     summary: "A slow loop through a residential part of {city}.",
@@ -33,6 +37,7 @@ export const PLACES: CatalogPlace[] = [
   },
   {
     id: "city-park",
+    ticketed: false,
     title: "{city} city park",
     category: "Outdoors",
     summary: "A large park with room to wander.",
@@ -47,6 +52,7 @@ export const PLACES: CatalogPlace[] = [
   },
   {
     id: "quiet-garden",
+    ticketed: true,
     title: "Quiet garden",
     category: "Outdoors",
     summary: "A smaller green space away from the main sights.",
@@ -61,6 +67,7 @@ export const PLACES: CatalogPlace[] = [
   },
   {
     id: "viewpoint",
+    ticketed: false,
     title: "Lookout point",
     category: "Sights",
     summary: "A short visit for a wide view of {city}.",
@@ -75,6 +82,7 @@ export const PLACES: CatalogPlace[] = [
   },
   {
     id: "art-museum",
+    ticketed: true,
     title: "{city} art museum",
     category: "Art",
     summary: "The main museum, with a couple of hours inside.",
@@ -89,6 +97,7 @@ export const PLACES: CatalogPlace[] = [
   },
   {
     id: "local-gallery",
+    ticketed: false,
     title: "Small gallery",
     category: "Art",
     summary: "A compact gallery with a quieter room or two.",
@@ -103,6 +112,7 @@ export const PLACES: CatalogPlace[] = [
   },
   {
     id: "historic-landmark",
+    ticketed: true,
     title: "Historic landmark",
     category: "History",
     summary: "A well-known stop with a timed entry window.",
@@ -117,6 +127,7 @@ export const PLACES: CatalogPlace[] = [
   },
   {
     id: "archive",
+    ticketed: false,
     title: "Neighborhood archive",
     category: "History",
     summary: "A small collection focused on local history.",
@@ -131,6 +142,7 @@ export const PLACES: CatalogPlace[] = [
   },
   {
     id: "street-market",
+    ticketed: false,
     title: "Street market",
     category: "Shopping",
     summary: "Browse stalls and pick up a snack if you want one.",
@@ -145,6 +157,7 @@ export const PLACES: CatalogPlace[] = [
   },
   {
     id: "bookstore",
+    ticketed: false,
     title: "Independent bookstore",
     category: "Shopping",
     summary: "Time to look around without a ticket.",
@@ -159,6 +172,7 @@ export const PLACES: CatalogPlace[] = [
   },
   {
     id: "music-room",
+    ticketed: true,
     title: "Afternoon listening room",
     category: "Nightlife",
     summary: "A seated set in a small room.",
@@ -173,6 +187,8 @@ export const PLACES: CatalogPlace[] = [
   },
   {
     id: "late-bar",
+    ticketed: false,
+    tags: ["alcohol"],
     title: "Late bar",
     category: "Nightlife",
     summary: "A popular bar stop. Skip this if you avoid alcohol.",
@@ -232,6 +248,7 @@ export const PLACES: CatalogPlace[] = [
   },
   {
     id: "pizza-slice",
+    cuisines: ["Italian"],
     title: "Slice shop",
     category: "Food",
     summary: "A cheap slice when the budget is tight.",
