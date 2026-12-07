@@ -19,6 +19,13 @@ export type Preferences = {
   pace: "relaxed" | "packed";
   setting: "indoors" | "outdoors";
   crowd: "popular" | "quiet";
+  cuisines?: string[];
+  avoidedTags?: string[];
+  requiredAccessibility?: string[];
+  preferredAmenities?: string[];
+  preferredMode?: Exclude<Transport, "flexible">;
+  costPreference?: CostPreference;
+  includeTicketed?: boolean;
 };
 
 export type TripRequest = TripDetails & {

@@ -19,7 +19,10 @@ class TravelApiTests(unittest.TestCase):
     def test_guest_trip_is_transferred_to_account_and_private(self):
         self.assertEqual(self.client.get("/health").status_code, 200)
         self.assertIn("New York City, New York", self.client.get("/api/destinations/search?q=new+york").json())
-        preferences = {"food": "local", "pace": "packed", "setting": "indoors", "crowd": "quiet"}
+        preferences = {
+            "food": "local", "pace": "packed", "setting": "indoors", "crowd": "quiet",
+            "cuisines": ["Italian"], "avoidedTags": ["alcohol"], "includeTicketed": False,
+        }
         self.assertEqual(self.client.put("/preferences", json=preferences).status_code, 200)
         self.assertEqual(self.client.get("/preferences").json(), preferences)
 
@@ -30,6 +33,10 @@ class TravelApiTests(unittest.TestCase):
         self.assertEqual(trip.status_code, 200, trip.text)
         candidates = trip.json()["candidates"]
         self.assertTrue(candidates)
+        by_id = {place["id"]: place for place in candidates}
+        self.assertIs(by_id["art-museum"]["ticketed"], True)
+        self.assertIs(by_id["city-park"]["ticketed"], False)
+        self.assertEqual(by_id["late-bar"]["tags"], ["alcohol"])
         self.assertTrue(all("Vegan" not in place["blockedBy"] and place["priceUsd"] <= 100 for place in candidates))
         place = max((p for p in candidates if p["kind"] == "activity"), key=lambda p: p["priceUsd"])
         activity = {**place, "name": place["title"], "startTime": "09:30", "endTime": "11:30", "travelMinFromPrevious": 0}

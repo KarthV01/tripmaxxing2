@@ -93,6 +93,13 @@ class Preferences(BaseModel):
     pace: Literal["relaxed", "packed"]
     setting: Literal["indoors", "outdoors"]
     crowd: Literal["popular", "quiet"]
+    cuisines: list[str] | None = None
+    avoidedTags: list[str] | None = None
+    requiredAccessibility: list[str] | None = None
+    preferredAmenities: list[str] | None = None
+    preferredMode: Literal["walk", "transit", "rideshare"] | None = None
+    costPreference: Literal["cheapest", "balanced", "flexible"] | None = None
+    includeTicketed: bool | None = None
 
 
 class GenerateTrip(BaseModel):
@@ -182,8 +189,8 @@ def generate_trip(body: GenerateTrip):
 @router.put("/preferences")
 def save_preferences(body: Preferences, request: Request):
     with connect() as conn:
-        conn.execute("INSERT OR REPLACE INTO preferences VALUES (?, ?)", (owner(request), body.model_dump_json()))
-    return body
+        conn.execute("INSERT OR REPLACE INTO preferences VALUES (?, ?)", (owner(request), body.model_dump_json(exclude_none=True)))
+    return body.model_dump(exclude_none=True)
 
 
 @router.get("/preferences")

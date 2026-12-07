@@ -167,13 +167,13 @@ function pickPlace(
 ): CatalogPlace | null {
   const pool = candidates.filter((place) => place.kind === kind);
   if (pool.length === 0) return null;
-  const reserve = kind === "activity" ? mealReserve(candidates, hasMeal) : 0;
+  const reserve = kind === "activity" ? mealReserve(request, candidates, hasMeal) : 0;
   return rank(request, pool, Math.max(0, remainingBudget - reserve))[0] ?? null;
 }
 
-function mealReserve(candidates: CatalogPlace[], hasMeal: boolean) {
+function mealReserve(request: TripRequest, candidates: CatalogPlace[], hasMeal: boolean) {
   if (hasMeal) return 0;
-  const meals = candidates.filter((place) => place.kind === "lunch");
+  const meals = rank(request, candidates.filter((place) => place.kind === "lunch"));
   if (meals.length === 0) return 0;
   return Math.min(...meals.map((place) => place.priceUsd));
 }
@@ -190,9 +190,9 @@ function findSwap(
     .sort((a, b) => b.priceUsd - a.priceUsd)[0];
   if (!target || target.kind === "stop") return null;
 
-  const alternatives = available(candidates, used)
-    .filter((place) => place.kind === target.kind && place.priceUsd < target.priceUsd)
-    .sort((a, b) => a.priceUsd - b.priceUsd || b.rating - a.rating);
+  const alternatives = rank(request, available(candidates, used)
+    .filter((place) => place.kind === target.kind && place.priceUsd < target.priceUsd))
+    .sort((a, b) => a.priceUsd - b.priceUsd);
   const replacement = alternatives[0];
   if (!replacement) return null;
   used.add(replacement.id);
@@ -218,7 +218,7 @@ function available(candidates: CatalogPlace[], used: Set<string>) {
   return candidates.filter((place) => !used.has(place.id));
 }
 
-function rank(request: TripRequest, places: CatalogPlace[], maxCostUsd: number) {
+function rank(request: TripRequest, places: CatalogPlace[], maxCostUsd?: number) {
   const context = {
     ...request.preferences,
     foodStyle: request.preferences.food,
@@ -228,12 +228,16 @@ function rank(request: TripRequest, places: CatalogPlace[], maxCostUsd: number) 
   };
   const options = places.map((place) => ({
     ...place,
-    name: place.title,
+    name: withCity(place, request.destination).name,
+    tags: [place.category, ...(place.tags ?? [])],
     dietary: DIETARY.filter((need) => !place.blockedBy.includes(need)),
   }));
   return [
     ...rankTripOptions("activity", options.filter((place) => place.kind === "activity"), context),
-    ...rankTripOptions("food", options.filter((place) => place.kind !== "activity"), context),
+    ...rankTripOptions("food", options.filter((place) => place.kind !== "activity"), {
+      ...context,
+      includeTicketed: undefined,
+    }),
   ]
     .sort((a, b) => b.score - a.score || a.option.priceUsd - b.option.priceUsd || a.option.id.localeCompare(b.option.id))
     .map(({ option }) => option);

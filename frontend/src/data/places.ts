@@ -13,5 +13,8 @@ export type CatalogPlace = {
   crowd: "popular" | "quiet";
   kind: "activity" | "lunch" | "dinner";
   foodStyle?: "local" | "iconic";
+  tags?: string[];
+  cuisines?: string[];
+  ticketed?: boolean;
   blockedBy: Dietary[];
 };

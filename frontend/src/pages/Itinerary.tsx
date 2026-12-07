@@ -56,7 +56,7 @@ function TripPage({ tripId }: { tripId?: string }) {
     setError("");
     try {
       const alternatives = await getAlternatives(current, dayIndex, swap.activityId);
-      const replacement = alternatives.find((option) => option.id === swap.replacement.id) ?? alternatives[0];
+      const replacement = alternatives.find((option) => option.id === swap.replacement.id);
       if (!replacement) throw new Error("No lower-cost replacement is available.");
       update(applyCheaperSwap({
         ...current,
