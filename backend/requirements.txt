@@ -4,3 +4,4 @@ httpx
 python-dotenv
 itsdangerous
 psycopg[binary]==3.3.9
+boto3>=1.43.81,<2

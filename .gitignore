@@ -10,6 +10,7 @@ backend/data/*.db
 
 # React / Node
 node_modules/
+.vite/
 dist/
 build/
 .DS_Store

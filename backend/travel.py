@@ -1,24 +1,29 @@
+import asyncio
 import hashlib
 import hmac
 import json
 import os
 import sqlite3
-from datetime import date, datetime, timezone
-from pathlib import Path
+from datetime import datetime, timezone
 from typing import Annotated, Literal
 from uuid import uuid4
 
 import httpx
 from fastapi import APIRouter, HTTPException, Query, Request, Response
 from psycopg.errors import UniqueViolation
-from pydantic import BaseModel, Field, StringConstraints, model_validator
+from pydantic import BaseModel, Field, StringConstraints, ValidationError
 
-from db import connect
+from starlette.concurrency import run_in_threadpool
+
+import normalizer
+import planner
+from db import connect, get_group
+from optimizer import Visit, as_replacement, day_cost, pack, rank
+from planning_models import GenerateTrip, Identifier, Itinerary, Label, Preferences, Suggestion
+from services import geoapify, serper
+from services.http import ProviderError
 
 router = APIRouter()
-Label = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=200)]
-Identifier = Annotated[str, StringConstraints(pattern=r"^[a-zA-Z0-9_-]{1,80}$")]
-CATALOG = json.loads(Path(__file__).with_name("places.json").read_text(encoding="utf-8"))
 DESTINATIONS = (
     "Amsterdam, Netherlands", "Barcelona, Spain", "Boston, Massachusetts", "Chicago, Illinois",
     "London, United Kingdom", "Los Angeles, California", "Mexico City, Mexico", "Miami, Florida",
@@ -99,109 +104,49 @@ def login(body: Login, request: Request):
     return set_user(request, account_user(row["id"], row["email"], row["name"]))
 
 
-class Preferences(BaseModel):
-    food: Literal["local", "iconic"]
-    pace: Literal["relaxed", "packed"]
-    setting: Literal["indoors", "outdoors"]
-    crowd: Literal["popular", "quiet"]
-    cuisines: list[str] | None = None
-    avoidedTags: list[str] | None = None
-    requiredAccessibility: list[str] | None = None
-    preferredAmenities: list[str] | None = None
-    preferredMode: Literal["walk", "transit", "rideshare"] | None = None
-    costPreference: Literal["cheapest", "balanced", "flexible"] | None = None
-    includeTicketed: bool | None = None
-
-
-class GenerateTrip(BaseModel):
-    destination: Label
-    stops: list[Label] = Field(max_length=24)
-    startDate: date
-    endDate: date
-    budget: int = Field(gt=0)
-    interests: list[str] = Field(max_length=6)
-    dietary: list[str] = Field(max_length=5)
-    preferences: Preferences
-
-    @model_validator(mode="after")
-    def check_dates(self):
-        if self.endDate < self.startDate:
-            raise ValueError("End date has to be on or after the start date.")
-        return self
-
-
-class Suggestion(BaseModel):
-    id: Identifier
-    name: str = Field(min_length=1, max_length=400)
-    category: str
-    summary: str
-    priceUsd: float = Field(ge=0, allow_inf_nan=False)
-    durationMin: int = Field(gt=0)
-    rating: float = Field(ge=0, le=5)
-
-
-class Replacement(Suggestion):
-    kind: Literal["activity", "lunch", "dinner", "stop"]
-
-
-class Activity(Replacement):
-    startTime: str
-    endTime: str
-    travelMinFromPrevious: int = Field(ge=0)
-
-
-class DailyForecast(BaseModel):
-    highC: float = Field(allow_inf_nan=False)
-    precipitationPct: float = Field(ge=0, le=100)
-    gustKph: float = Field(ge=0, allow_inf_nan=False)
-
-
-class Day(BaseModel):
-    date: date
-    forecast: DailyForecast | None = None
-    activities: list[Activity] = Field(max_length=24)
-    dayCostUsd: float = Field(ge=0, allow_inf_nan=False)
-
-
-class Swap(BaseModel):
-    dayIndex: int = Field(ge=0)
-    activityId: Identifier
-    replacement: Replacement
-
-
-class Itinerary(BaseModel):
-    id: Identifier
-    destination: Label
-    stops: list[Label] = Field(max_length=24)
-    startDate: date
-    endDate: date
-    budgetUsd: int = Field(gt=0)
-    totalCostUsd: float = Field(ge=0, allow_inf_nan=False)
-    totalTravelMin: int = Field(ge=0)
-    days: list[Day] = Field(min_length=1, max_length=5)
-    swaps: list[Swap] = Field(max_length=5)
-    extras: list[Suggestion] = Field(max_length=10)
-    warnings: list[str]
-    dataSource: Literal["sample"]
-    createdAt: str
-    dietary: list[str] = Field(default_factory=list, max_length=5)
-
-
 @router.get("/destinations/search")
-def search_destinations(q: Annotated[str, Query(min_length=1, max_length=200)]):
+async def search_destinations(q: Annotated[str, Query(min_length=1, max_length=200)]):
     query = q.strip().casefold()
-    return [name for name in DESTINATIONS if query and query in name.casefold()][:8]
+    if not query:
+        return []
+    async with httpx.AsyncClient(timeout=4) as client:
+        locations = await planner.optional(geoapify.geocode(client, q, autocomplete=True, city=True), [])
+    matches = [*([name for name in DESTINATIONS if query in name.casefold()]), *(item.label for item in locations)]
+    return list(dict.fromkeys(matches))[:8]
 
 
-@router.post("/trips/generate")
-def generate_trip(body: GenerateTrip):
-    candidates = [
-        {**place, "title": place["title"].replace("{city}", body.destination),
-         "summary": place["summary"].replace("{city}", body.destination)}
-        for place in CATALOG
-        if place["priceUsd"] <= body.budget and not set(body.dietary).intersection(place["blockedBy"])
-    ]
-    return {"candidates": candidates, "dataSource": "sample"}
+@router.get("/destinations/locate")
+async def locate(q: Annotated[Label, Query()]):
+    async with httpx.AsyncClient(timeout=5) as client:
+        result = await planner.location_for(client, q)
+    return result.point if result else None
+
+
+@router.post("/trips/generate", response_model=Itinerary)
+async def generate_trip(body: GenerateTrip, request: Request):
+    subject = owner(request)
+    async with httpx.AsyncClient(timeout=7) as client:
+        itinerary = await planner.generate(client, body)
+    await run_in_threadpool(store_trip, itinerary, subject)
+    return itinerary
+
+
+@router.post("/groups/{group_id}/generate", response_model=Itinerary)
+async def generate_group_trip(group_id: Identifier, request: Request):
+    subject = owner(request)
+    group = await run_in_threadpool(get_group, group_id, subject)
+    if group is None:
+        raise HTTPException(404, "Group not found.")
+    try:
+        trip = planner.aggregate_group(group)
+    except ValidationError as exc:
+        raise HTTPException(422, exc.errors(include_context=False, include_input=False)) from exc
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    async with httpx.AsyncClient(timeout=7) as client:
+        itinerary = await planner.generate(client, trip, group_name=group["name"])
+    await run_in_threadpool(store_trip, itinerary, subject)
+    return itinerary
 
 
 @router.put("/preferences")
@@ -210,9 +155,9 @@ def save_preferences(body: Preferences, request: Request):
         conn.execute(
             """INSERT INTO preferences (owner, payload) VALUES (?, ?)
                ON CONFLICT (owner) DO UPDATE SET payload = excluded.payload""",
-            (owner(request), body.model_dump_json(exclude_none=True)),
+            (owner(request), body.model_dump_json(exclude_none=True, exclude_unset=True)),
         )
-    return body.model_dump(exclude_none=True)
+    return body.model_dump(exclude_none=True, exclude_unset=True)
 
 
 @router.get("/preferences")
@@ -224,14 +169,18 @@ def read_preferences(request: Request):
 
 @router.post("/trips", status_code=201)
 def save_trip(body: Itinerary, request: Request):
+    store_trip(body, owner(request))
+    return body
+
+
+def store_trip(body: Itinerary, subject: str):
     with connect() as conn:
         conn.execute(
             """INSERT INTO trips (owner, id, payload, updated_at) VALUES (?, ?, ?, ?)
                ON CONFLICT (owner, id) DO UPDATE
                SET payload = excluded.payload, updated_at = excluded.updated_at""",
-            (owner(request), body.id, body.model_dump_json(), datetime.now(timezone.utc).isoformat()),
+            (subject, body.id, body.model_dump_json(), datetime.now(timezone.utc).isoformat()),
         )
-    return body
 
 
 @router.get("/trips")
@@ -246,11 +195,25 @@ def list_trips(request: Request):
 
 @router.get("/trips/{trip_id}")
 def get_trip(trip_id: Identifier, request: Request):
+    return read_trip(trip_id, owner(request))[0]
+
+
+def read_trip(trip_id: str, subject: str):
     with connect() as conn:
-        row = conn.execute("SELECT payload FROM trips WHERE owner = ? AND id = ?", (owner(request), trip_id)).fetchone()
+        row = conn.execute("SELECT payload, updated_at FROM trips WHERE owner = ? AND id = ?", (subject, trip_id)).fetchone()
     if row is None:
         raise HTTPException(404, "Trip not found.")
-    return json.loads(row["payload"])
+    return json.loads(row["payload"]), row["updated_at"]
+
+
+def update_trip(trip: Itinerary, subject: str, version: str):
+    with connect() as conn:
+        result = conn.execute(
+            "UPDATE trips SET payload = ?, updated_at = ? WHERE owner = ? AND id = ? AND updated_at = ?",
+            (trip.model_dump_json(), datetime.now(timezone.utc).isoformat(), subject, trip.id, version),
+        )
+        if not result.rowcount:
+            raise HTTPException(409, "This trip changed during the update. Reload the itinerary and try again.")
 
 
 @router.delete("/trips/{trip_id}", status_code=204)
@@ -262,58 +225,148 @@ def delete_trip(trip_id: Identifier, request: Request):
     return Response(status_code=204)
 
 
+class Regenerate(BaseModel):
+    budget: int | None = Field(default=None, gt=0, le=1_200_000)
+
+
+@router.post("/trips/{trip_id}/regenerate", response_model=Itinerary)
+async def regenerate_trip(trip_id: Identifier, request: Request, body: Regenerate = Regenerate()):
+    subject = owner(request)
+    payload, version = await run_in_threadpool(read_trip, trip_id, subject)
+    saved = Itinerary.model_validate(payload)
+    if not saved.planningRequest:
+        raise HTTPException(409, "Open the trip form to replan an itinerary saved before live planning.")
+    options = saved.planningRequest
+    if body.budget:
+        options = options.model_copy(update={"budget": body.budget})
+    async with httpx.AsyncClient(timeout=7) as client:
+        itinerary = await planner.generate(client, options, trip_id=trip_id, group_name=saved.groupName)
+    await run_in_threadpool(update_trip, itinerary, subject, version)
+    return itinerary
+
+
 class Alternatives(BaseModel):
     dayIndex: int = Field(ge=0)
     activityId: Identifier
     draft: Itinerary | None = None
 
 
-@router.post("/trips/{trip_id}/alternatives")
-def alternatives(trip_id: Identifier, body: Alternatives, request: Request):
-    trip = body.draft or Itinerary.model_validate(get_trip(trip_id, request))
+class ApplySwap(Alternatives):
+    replacementId: Identifier
+
+
+async def load_alternatives(client, trip_id, body, request):
+    version = None
+    trip = body.draft
+    if trip is None:
+        payload, version = await run_in_threadpool(read_trip, trip_id, owner(request))
+        trip = Itinerary.model_validate(payload)
     if trip.id != trip_id or body.dayIndex >= len(trip.days):
         raise HTTPException(404, "Trip day not found.")
-    target = next((activity for activity in trip.days[body.dayIndex].activities if activity.id == body.activityId), None)
+    day = trip.days[body.dayIndex]
+    target = next((item for item in day.activities if item.id == body.activityId), None)
     if target is None:
         raise HTTPException(404, "Activity not found.")
-    used = {activity.id for day in trip.days for activity in day.activities}
+    options = trip.planningRequest
+    if options:
+        location = await planner.location_for(client, options.destination, city=True) or await planner.location_for(client, options.destination)
+        discovery = await planner.discover(client, options, location, planner.dates_for(options))
+        candidates = discovery.candidates
+    else:
+        options = GenerateTrip(destination=trip.destination, stops=trip.stops, startDate=trip.startDate,
+                               endDate=trip.endDate, budget=trip.budgetUsd, dietary=trip.dietary,
+                               preferences=Preferences(food="local", pace="balanced", setting="indoors", crowd="quiet"))
+        candidates = list(normalizer.sample_candidates(trip.destination))
+    used = {item.id for day in trip.days for item in day.activities}
     used.update(swap.replacement.id for swap in trip.swaps if swap.dayIndex != body.dayIndex)
-    candidates = sorted(
-        (place for place in CATALOG if place["id"] not in used and place["kind"] == target.kind
-         and place["priceUsd"] < target.priceUsd and not set(trip.dietary).intersection(place["blockedBy"])),
-        key=lambda place: (place["priceUsd"], -place["rating"]),
-    )
-    return [
-        Replacement(
-            **{**place, "name": place["title"].replace("{city}", trip.destination),
-               "summary": place["summary"].replace("{city}", trip.destination)}
+    routes = planner.known_routes(day.activities)
+    pool = planner.alternatives(candidates, options, day, target, used, routes)
+    return trip, day, target, options, candidates, pool, routes, version
+
+
+@router.post("/trips/{trip_id}/alternatives")
+async def alternatives(trip_id: Identifier, body: Alternatives, request: Request):
+    async with httpx.AsyncClient(timeout=7) as client:
+        _, _, target, _, _, pool, _, _ = await load_alternatives(client, trip_id, body, request)
+    return [as_replacement(item, target.kind) for item in pool]
+
+
+@router.post("/trips/{trip_id}/swap", response_model=Itinerary)
+async def apply_swap(trip_id: Identifier, body: ApplySwap, request: Request):
+    async with httpx.AsyncClient(timeout=7) as client:
+        trip, day, target, trip_input, candidates, pool, routes, version = await load_alternatives(client, trip_id, body, request)
+        replacement = next((item for item in pool if item.id == body.replacementId), None)
+        if not replacement:
+            raise HTTPException(409, "This replacement is no longer available within the trip constraints.")
+        by_id = {item.id: item for item in candidates}
+        visits = [Visit(replacement, target.kind) if item.id == target.id else planner.existing_visit(item, by_id)
+                  for item in day.activities]
+        routes = await planner.route_visits(client, visits, trip_input.preferences.preferredMode or "walk", routes)
+        activities, failed = pack(visits, trip_input, day.date, routes)
+        if failed is not None:
+            raise HTTPException(409, "The replacement's route does not fit the available schedule.")
+    day.activities = activities
+    day.dayCostUsd = day_cost(activities, trip.travelers)
+    trip.totalCostUsd = round(sum(item.dayCostUsd for item in trip.days), 2)
+    trip.totalTravelMin = sum(item.travelMinFromPrevious for day in trip.days for item in day.activities)
+    trip.swaps = [swap for swap in trip.swaps if swap.dayIndex != body.dayIndex and swap.replacement.id != replacement.id]
+    trip.extras = [item for item in trip.extras if item.id != replacement.id]
+    trip.summary = None
+    travel_warning = "Some travel times are approximate because a provider route was unavailable."
+    if travel_warning not in trip.warnings and any(item.travelIsEstimated for day in trip.days for item in day.activities):
+        trip.warnings.append(travel_warning)
+    if version is not None:
+        await run_in_threadpool(update_trip, trip, owner(request), version)
+    return trip
+
+
+class Nearby(BaseModel):
+    location: Label
+    draft: Itinerary | None = None
+
+
+@router.post("/trips/{trip_id}/nearby", response_model=list[Suggestion])
+async def nearby(trip_id: Identifier, body: Nearby, request: Request):
+    trip = body.draft or Itinerary.model_validate(await run_in_threadpool(get_trip, trip_id, request))
+    if trip.id != trip_id or not trip.planningRequest or not trip.planningRequest.preferences.openToSpontaneous:
+        raise HTTPException(409, "Nearby discovery is unavailable for this trip.")
+    options = trip.planningRequest
+    async with httpx.AsyncClient(timeout=7) as client:
+        place = await planner.location_for(client, body.location, bias=trip.location)
+        if not place or (trip.location and normalizer.distance(trip.location, place.point) > 50):
+            raise HTTPException(404, "Could not find that location near your destination.")
+        attractions, restaurants = await asyncio.gather(
+            planner.optional(geoapify.get_attractions(client, place.point, options.interests, nearby=True), []),
+            planner.optional(serper.get_restaurants(client, place.label, trip.dietary,
+                                                    options.preferences.cuisines or [], place.country_code), []),
         )
-        for place in candidates
-    ]
+    used = {item.id for day in trip.days for item in day.activities}
+    candidates = [*normalizer.attractions(attractions), *normalizer.restaurants(restaurants, place.point)]
+    pool = [item for item in normalizer.deduped(candidates) if item.id not in used and item.location
+            and normalizer.distance(place.point, item.location) <= 3]
+    return rank(pool, options, max(0, trip.budgetUsd - trip.totalCostUsd))[:6]
 
 
 class RouteRequest(BaseModel):
     places: list[Label] = Field(min_length=2, max_length=25)
-    mode: Literal["DRIVE", "WALK", "BICYCLE"] = "DRIVE"
+    mode: Literal["DRIVE", "WALK", "BICYCLE", "TRANSIT"] = "DRIVE"
 
 
 @router.post("/routes")
 async def calculate_route(body: RouteRequest):
-    key = os.getenv("GOOGLE_ROUTES_API_KEY")
-    if not key:
-        raise HTTPException(503, "Route estimates require a server-side Google Routes API key.")
-    origin, *stops, destination = [{"address": address} for address in body.places]
-    try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            response = await client.post(
-                "https://routes.googleapis.com/directions/v2:computeRoutes",
-                headers={"X-Goog-Api-Key": key, "X-Goog-FieldMask": "routes.distanceMeters,routes.duration"},
-                json={"origin": origin, "destination": destination, "intermediates": stops, "travelMode": body.mode},
-            )
-            response.raise_for_status()
-            routes = response.json().get("routes", [])
-    except (httpx.HTTPError, ValueError) as exc:
-        raise HTTPException(502, "The routing provider could not calculate this route.") from exc
-    if not routes:
-        raise HTTPException(404, "No route was found between those places.")
-    return routes[0]
+    if not geoapify.key():
+        raise HTTPException(503, "Route estimates require a server-side Geoapify API key.")
+    mode = {"DRIVE": "rideshare", "WALK": "walk", "BICYCLE": "bike", "TRANSIT": "transit"}[body.mode]
+    async with httpx.AsyncClient(timeout=7) as client:
+        try:
+            origins = await geoapify.geocode(client, body.places[0])
+            if not origins:
+                raise HTTPException(404, "The route origin could not be located.")
+            origin = origins[0]
+            stops = await asyncio.gather(*(planner.stop_location(client, name, origin) for name in body.places[1:]))
+            if any(stop is None for stop in stops):
+                raise HTTPException(404, "A route stop could not be located.")
+            route = await geoapify.get_route(client, [origin.point, *(stop.point for stop in stops)], mode)
+        except ProviderError as exc:
+            raise HTTPException(502, "Geoapify could not calculate a route between those places.") from exc
+    return {"distanceMeters": route.meters, "duration": f"{route.minutes * 60}s", "coordinates": route.points}

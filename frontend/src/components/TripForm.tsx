@@ -20,6 +20,9 @@ function emptyDetails(): TripDetails {
     startDate: isoDate(start),
     endDate: isoDate(end),
     budget: 250,
+    travelers: 1,
+    dayStart: "09:30",
+    dayEnd: "21:00",
     interests: ["Food"],
     dietary: [],
   };
@@ -90,6 +93,11 @@ export default function TripForm() {
     }
     if (!Number.isFinite(details.budget) || details.budget <= 0) {
       setError("Enter a budget greater than zero.");
+      return;
+    }
+
+    if ((details.dayStart ?? "09:30") >= (details.dayEnd ?? "21:00")) {
+      setError("The daily end time must follow the start time.");
       return;
     }
 
@@ -180,15 +188,34 @@ export default function TripForm() {
           />
         </label>
         <label>
-          Budget (USD)
+          Total activity and meal budget (USD)
           <input
             type="number"
             min={1}
+            max={1200000}
             step={1}
             value={details.budget}
             onChange={(event) => update("budget", Number(event.target.value))}
             required
           />
+        </label>
+      </div>
+
+      <div className="split">
+        <label>
+          Travelers
+          <input type="number" min={1} max={12} step={1} value={details.travelers ?? 1}
+            onChange={(event) => update("travelers", Number(event.target.value))} required />
+        </label>
+        <label>
+          Day starts
+          <input type="time" value={details.dayStart ?? "09:30"}
+            onChange={(event) => update("dayStart", event.target.value)} required />
+        </label>
+        <label>
+          Day ends
+          <input type="time" value={details.dayEnd ?? "21:00"}
+            onChange={(event) => update("dayEnd", event.target.value)} required />
         </label>
       </div>
 

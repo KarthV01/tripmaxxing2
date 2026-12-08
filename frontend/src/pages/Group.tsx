@@ -1,3 +1,5 @@
+import { planGroupTrip } from "../api/trips";
+import { saveCurrent } from "../storage";
 import { FormEvent, useEffect, useRef, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { addGroupMember, deleteGroup, getGroup, listGroups, saveGroup } from "../api/groups";
@@ -364,8 +366,8 @@ export default function Group() {
     setSavedGroups(await listGroups());
   }
 
-  async function onSave(event: FormEvent) {
-    event.preventDefault();
+  async function onSave(buildTrip = false) {
+    if (saving) return;
     const problem = validate(group);
     if (problem) {
       setStatus("");
@@ -398,8 +400,14 @@ export default function Group() {
         saved.members.some((member) => member.id === current) ? current : (saved.members[0]?.id ?? null),
       );
       setStatus(`Saved profiles for ${saved.members.map((member) => member.name).join(", ")}.`);
-      if (saved.id !== groupId) navigate(`/group/${saved.id}`, { replace: true });
-      await refreshSaved();
+      if (buildTrip) {
+        const itinerary = await planGroupTrip(saved.id);
+        saveCurrent(itinerary);
+        navigate(`/itinerary/${itinerary.id}`);
+      } else {
+        if (saved.id !== groupId) navigate(`/group/${saved.id}`, { replace: true });
+        await refreshSaved();
+      }
     } catch (reason: unknown) {
       const message = reason instanceof Error ? reason.message : "Could not save the group.";
       setError(message);
@@ -434,8 +442,7 @@ export default function Group() {
         <p className="eyebrow">Group</p>
         <h1>Who's going?</h1>
         <p className="lede">
-          Add each person by name. Then answer that person's trip questions. Every profile is stored in the local
-          database.
+          Add each traveler's preferences to plan around the group's shared dates, time window, and budget.
         </p>
       </section>
 
@@ -544,7 +551,7 @@ export default function Group() {
           {loadingGroup ? (
             <p className="lede">Loading this group…</p>
           ) : selected ? (
-            <form key={selected.id} className="form questions" onSubmit={onSave}>
+            <form key={selected.id} className="form questions" onSubmit={(event: FormEvent) => { event.preventDefault(); void onSave(); }}>
               <h2>{selected.name}'s trip</h2>
               <p className="hint">These answers are saved on {selected.name}'s profile.</p>
               <fieldset className="question-fields" disabled={saving}>
@@ -755,7 +762,11 @@ export default function Group() {
               </fieldset>
               <div className="row-actions">
                 <button className="button" type="submit" disabled={saving}>
-                  {saving ? "Saving…" : "Save profiles"}
+                  {saving ? "Working…" : "Save profiles"}
+                </button>
+                <button className="button secondary" type="button" disabled={saving}
+                  onClick={() => void onSave(true)}>
+                  Build group itinerary
                 </button>
                 {group.id ? (
                   <button type="button" className="text-button" onClick={() => void onDelete()} disabled={saving}>

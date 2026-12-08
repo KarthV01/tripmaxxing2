@@ -71,7 +71,7 @@ export default function Home() {
         {saved === null ? (
           !error && <p className="hint">Loading saved trips…</p>
         ) : saved.length === 0 ? (
-          <p className="saved-empty">Save an itinerary to open it from here.</p>
+          <p className="saved-empty">Your generated itineraries will appear here.</p>
         ) : (
           <ul className="saved-list">
             {saved.map((trip) => (

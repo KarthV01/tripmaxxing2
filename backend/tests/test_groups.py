@@ -5,12 +5,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-ROOT = Path(tempfile.mkdtemp(prefix="tripmaxxing-groups-"))
-os.environ["TRIPMAXXING_DB"] = str(ROOT / "tripmaxxing.db")
+from fastapi.testclient import TestClient
 
-from fastapi.testclient import TestClient  # noqa: E402
-
-from main import app  # noqa: E402
+from main import app
 
 
 def member(name: str, **overrides) -> dict:
@@ -43,10 +40,11 @@ def member(name: str, **overrides) -> dict:
 
 class GroupApiTests(unittest.TestCase):
     def setUp(self):
-        self.enterContext(patch.dict(os.environ, {"DATABASE_URL": "", "VERCEL": ""}))
-        with TestClient(app) as client:
-            for group in client.get("/api/groups").json():
-                client.delete(f"/api/groups/{group['id']}")
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.dict(os.environ, {
+            "TRIPMAXXING_DB": str(Path(folder) / "groups.db"), "DATABASE_URL": "", "VERCEL": "",
+            "GEOAPIFY_API_KEY": "", "MAP_PROVIDER_API_KEY": "", "SERPER_API_KEY": "", "BEDROCK_ENABLED": "0",
+        }))
 
     def test_profiles_round_trip_through_sqlite(self):
         with TestClient(app) as client:
@@ -113,6 +111,28 @@ class GroupApiTests(unittest.TestCase):
             finally:
                 conn.close()
             self.assertEqual(remaining, 0)
+
+    def test_group_generation_uses_shared_window_and_member_budget(self):
+        with TestClient(app) as client:
+            created = client.post("/api/groups", json={"name": "Friends", "members": [
+                member("Maya", dayEnd="18:00", budgetUsd=80, includeTicketed=False),
+                member("Jordan", startDate="2026-11-15", dayStart="10:30", budgetUsd=60,
+                       dietary=["Vegan"], interests=["Outdoors"]),
+            ]})
+            self.assertEqual(created.status_code, 201, created.text)
+            url = f"/api/groups/{created.json()['id']}/generate"
+            planned = client.post(url)
+            self.assertEqual(planned.status_code, 200, planned.text)
+            trip = planned.json()
+            self.assertEqual((trip["groupName"], trip["travelers"], trip["budgetUsd"]), ("Friends", 2, 120))
+            self.assertEqual([day["date"] for day in trip["days"]], ["2026-11-15", "2026-11-16"])
+            self.assertEqual(set(trip["dietary"]), {"Vegetarian", "Vegan"})
+            activities = [activity for day in trip["days"] for activity in day["activities"]]
+            self.assertTrue(activities)
+            self.assertTrue(all("10:30" <= item["startTime"] < item["endTime"] <= "18:00" for item in activities))
+            self.assertEqual(client.get(f"/api/trips/{trip['id']}").json(), trip)
+            with TestClient(app) as other:
+                self.assertEqual(other.post(url).status_code, 404)
 
     def test_rejects_incomplete_profiles(self):
         with TestClient(app) as client:

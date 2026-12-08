@@ -10,13 +10,16 @@ export type TripDetails = {
   startDate: string;
   endDate: string;
   budget: number;
+  travelers?: number;
+  dayStart?: string;
+  dayEnd?: string;
   interests: Interest[];
   dietary: Dietary[];
 };
 
 export type Preferences = {
   food: "local" | "iconic";
-  pace: "relaxed" | "packed";
+  pace: Pace;
   setting: "indoors" | "outdoors";
   crowd: "popular" | "quiet";
   cuisines?: string[];
@@ -26,6 +29,8 @@ export type Preferences = {
   preferredMode?: Exclude<Transport, "flexible">;
   costPreference?: CostPreference;
   includeTicketed?: boolean;
+  variety?: Variety;
+  openToSpontaneous?: boolean;
 };
 
 export type TripRequest = TripDetails & {
@@ -95,43 +100,7 @@ export type SavedGroup = {
 
 export type ActivityKind = "activity" | "lunch" | "dinner" | "stop";
 
-export type Activity = {
-  id: string;
-  name: string;
-  category: string;
-  summary: string;
-  kind: ActivityKind;
-  startTime: string;
-  endTime: string;
-  durationMin: number;
-  priceUsd: number;
-  rating: number;
-  travelMinFromPrevious: number;
-};
-
-export type DailyForecast = { highC: number; precipitationPct: number; gustKph: number };
-
-export type DayPlan = {
-  date: string;
-  forecast?: DailyForecast | null;
-  activities: Activity[];
-  dayCostUsd: number;
-};
-
-export type SwapOption = {
-  dayIndex: number;
-  activityId: string;
-  replacement: {
-    id: string;
-    name: string;
-    category: string;
-    summary: string;
-    kind: ActivityKind;
-    durationMin: number;
-    priceUsd: number;
-    rating: number;
-  };
-};
+export type Point = { lat: number; lng: number };
 
 export type ExtraSuggestion = {
   id: string;
@@ -140,8 +109,47 @@ export type ExtraSuggestion = {
   summary: string;
   priceUsd: number;
   durationMin: number;
-  rating: number;
+  rating?: number | null;
+  location?: Point | null;
+  address?: string | null;
+  source?: "sample" | "geoapify" | "serper" | "user";
+  sourceUrl?: string | null;
+  priceSourceUrl?: string | null;
+  priceIsEstimated?: boolean;
+  dietaryStatus?: "verified" | "unverified" | null;
+  hoursVerified?: boolean;
+  opensAt?: string | null;
+  closesAt?: string | null;
+  eventStart?: string | null;
 };
+
+export type Replacement = ExtraSuggestion & { kind: ActivityKind };
+
+export type Activity = Replacement & {
+  startTime: string;
+  endTime: string;
+  travelMinFromPrevious: number;
+  travelIsEstimated?: boolean;
+  route?: Point[];
+};
+
+export type DailyForecast = {
+  highC: number;
+  lowC?: number | null;
+  precipitationPct: number;
+  gustKph: number;
+  weatherCode?: number | null;
+};
+
+export type DayPlan = {
+  date: string;
+  forecast?: DailyForecast | null;
+  outfit?: string | null;
+  activities: Activity[];
+  dayCostUsd: number;
+};
+
+export type SwapOption = { dayIndex: number; activityId: string; replacement: Replacement };
 
 export type Itinerary = {
   id: string;
@@ -156,7 +164,13 @@ export type Itinerary = {
   swaps: SwapOption[];
   extras: ExtraSuggestion[];
   warnings: string[];
-  dataSource: "sample";
+  dataSource: "sample" | "mixed" | "live";
   dietary?: Dietary[];
   createdAt: string;
+  travelers?: number;
+  location?: Point | null;
+  transport?: "walk" | "transit" | "rideshare" | "bike" | null;
+  summary?: string | null;
+  groupName?: string | null;
+  planningRequest?: TripRequest | null;
 };

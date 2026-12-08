@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { planTrip } from "../api/plan";
-import { getPreferences, savePreferences } from "../api/trips";
+import { getPreferences, planTrip, savePreferences } from "../api/trips";
 import { loadDraft, saveCurrent, saveDraft } from "../storage";
 import type { Preferences } from "../types";
 
@@ -43,8 +42,8 @@ const PAIRS: {
 const TAG_FIELDS = [
   { key: "cuisines", label: "Preferred cuisines", placeholder: "Italian, Thai" },
   { key: "avoidedTags", label: "Places or activities to avoid", placeholder: "Nightlife, shopping" },
-  { key: "requiredAccessibility", label: "Accessibility requirements", placeholder: "Step-free access" },
-  { key: "preferredAmenities", label: "Preferred lodging amenities", placeholder: "Kitchen, pool" },
+  { key: "requiredAccessibility", label: "Accessibility requirements", placeholder: "Wheelchair accessible" },
+  { key: "preferredAmenities", label: "Preferred amenities", placeholder: "Wi-Fi, restroom" },
 ] as const;
 
 export default function ThisOrThat() {
@@ -98,7 +97,7 @@ export default function ThisOrThat() {
       await savePreferences(preferences);
       const itinerary = await planTrip({ ...details, preferences });
       saveCurrent(itinerary);
-      navigate("/itinerary");
+      navigate(`/itinerary/${itinerary.id}`);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : "Could not generate the itinerary.");
     } finally {
@@ -148,8 +147,7 @@ export default function ThisOrThat() {
             </label>
           ))}
           <p className="lede">
-            The sample planner has no verified accessibility data and will skip places when you require an accessibility feature.
-            Lodging and transport preferences are saved for future recommendations.
+            Accessibility requirements limit the schedule to places with matching provider data.
           </p>
           <label className="field">
             Spending preference
